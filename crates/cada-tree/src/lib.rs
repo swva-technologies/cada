@@ -3,8 +3,8 @@
 //! memory the caller supplies.
 //!
 //! The block tree is Lean code (`Cada.Core.BlockTree`), compiled and linked by
-//! `build.rs`. `Cada.Refinement.BlockTree` proves that every call does what
-//! `Cada.Spec.BlockTree` says: live blocks never overlap, every byte is live or
+//! `build.rs`. `Cada.BlockTree.Refinement` proves that every call does what
+//! `Cada.BlockTree.Spec` says: live blocks never overlap, every byte is live or
 //! free, and a take is refused only when no block could be made. This crate
 //! decides nothing. It passes words to the core and gives its answers types.
 //!

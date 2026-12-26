@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Spec.Rebuild
-import Cada.Spec.Cheapest
+import Cada.BlockTree.Cheapest.Spec
+import Cada.BlockTree.Rebuild.Spec
 
 /-!
 Runs the block tree's specification on pseudo-random requests and prints what it

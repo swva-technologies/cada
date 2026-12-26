@@ -1,5 +1,17 @@
 -- SPDX-License-Identifier: MIT
 import Cada.Block.Spec
+import Cada.BlockTree.Cheapest.Impl
+import Cada.BlockTree.Cheapest.Refinement
+import Cada.BlockTree.Cheapest.Spec
+import Cada.BlockTree.Cheapest.Theorems
+import Cada.BlockTree.Impl
+import Cada.BlockTree.Rebuild.Impl
+import Cada.BlockTree.Rebuild.Refinement
+import Cada.BlockTree.Rebuild.Spec
+import Cada.BlockTree.Rebuild.Theorems
+import Cada.BlockTree.Refinement
+import Cada.BlockTree.Spec
+import Cada.BlockTree.Theorems
 import Cada.Index.Impl
 import Cada.Index.Refinement
 import Cada.Memory.Impl
@@ -14,36 +26,8 @@ import Cada.Pool.Ticket.Spec
 import Cada.Pool.Ticket.Theorems
 import Cada.Word.Impl
 import Cada.Word.Refinement
-import Init
-import Init
-import Cada.Spec.BlockTree
-import Cada.Spec.Rebuild
-import Cada.Spec.Cheapest
 import Cada.Spec.Heap
-import Cada.Theorems.Tree
-import Cada.Theorems.BlockTree
-import Cada.Theorems.Placement
-import Cada.Theorems.Admission
-import Cada.Theorems.Division
-import Cada.Theorems.Rebuild
-import Cada.Theorems.Cheapest
 import Cada.Theorems.Heap
-import Cada.Core.NodeWord
-import Cada.Core.TreeShape
-import Cada.Core.TreeEdit
-import Cada.Core.BlockTree
-import Cada.Core.TreePlan
-import Cada.Core.TreeWalk
-import Cada.Core.TreeFits
-import Cada.Core.TreeSplits
-import Cada.Core.TreeMerge
-import Cada.Core.TreeCheapest
-import Cada.Core.TreeStep
-import Cada.Core.TreeCarve
-import Cada.Core.TreeTake
-import Cada.Core.TreePlace
-import Cada.Core.TreeStart
-import Cada.Core.TreeRebuild
 import Cada.Core.SlotBits
 import Cada.Core.Links
 import Cada.Core.HeapWords
@@ -59,11 +43,6 @@ import Cada.Core.HeapFree
 import Cada.Core.HeapStart
 import Cada.Core.HeapReserve
 import Cada.Core.Heap
-import Cada.Refinement.Carve
-import Cada.Refinement.BlockTree
-import Cada.Refinement.Division
-import Cada.Refinement.Rebuild
-import Cada.Refinement.Cheapest
 import Cada.Refinement.Heap
 
 /-!
