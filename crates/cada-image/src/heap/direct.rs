@@ -14,7 +14,7 @@ const LARGEST: u64 = 4096;
 /// How many small classes there are, and the class of a page of a large block.
 const CLASSES: usize = 512;
 
-/// The words of a class; see `Cada.Core.HeapWords`.
+/// The words of a class; see `Cada.Heap.Impl.Words`.
 const ORDER: usize = 0;
 const SLOTS: usize = 1;
 const RESERVED: usize = 2;

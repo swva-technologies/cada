@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.HeapLocate
+import Cada.Heap.Impl.Facts
+import Cada.Heap.Impl.Locate
 
 /-!
 # Region heap: finding an allocation

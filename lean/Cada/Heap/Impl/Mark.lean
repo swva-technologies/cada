@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.HeapFind
+import Cada.Heap.Impl.State
+import Cada.Pool.Refinement
 
 /-!
 # Region heap: changing one slot

@@ -3,7 +3,7 @@
 //! supplies.
 //!
 //! The heap is Lean code (`Cada.Core.Heap`), compiled and linked by `build.rs`.
-//! `Cada.Refinement.Heap` proves that every call does what `Cada.Spec.Heap` says: live
+//! `Cada.Heap.Refinement` proves that every call does what `Cada.Heap.Spec` says: live
 //! allocations never overlap, each is large enough and aligned, a free takes only the
 //! start of a live one, and a request inside its budget is never refused. This crate
 //! decides nothing. It passes words to the core and gives its answers types.

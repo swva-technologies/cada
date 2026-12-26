@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.HeapAlloc
+import Cada.Heap.Impl.Alloc
 
 /-!
 # Region heap: freeing

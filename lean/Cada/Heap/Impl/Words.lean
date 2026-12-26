@@ -1,9 +1,6 @@
 -- SPDX-License-Identifier: MIT
 import Cada.BlockTree.Refinement.Calls
-import Cada.BlockTree.Theorems.Steps
-import Cada.Core.Links
-import Cada.Core.SlotBits
-import Cada.Theorems.Heap
+import Cada.Heap.Spec
 
 /-!
 # Region heap: its words

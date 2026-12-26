@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
+import Cada.Heap.Spec
 import Cada.Memory.Refinement
-import Cada.Pool.Spec
 import Cada.Word.Refinement
 
 /-!

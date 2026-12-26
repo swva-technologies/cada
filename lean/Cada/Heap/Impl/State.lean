@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.HeapLists
+import Cada.Heap.Impl.Lists
+import Cada.Heap.Impl.SlotBits
+import Cada.Heap.Spec
 
 /-!
 # Region heap: what its words stand for

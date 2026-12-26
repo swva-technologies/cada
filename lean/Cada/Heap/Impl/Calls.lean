@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.HeapReserve
+import Cada.Heap.Impl.Free
+import Cada.Heap.Impl.Reserve
 
 /-!
 # Region heap: the calls
@@ -20,10 +21,6 @@ structure Heap where
   /-- They are a heap's. -/
   wf : ∃ s, Repr tree.mem (treesEnd tree).toNat s ∧ Reserves tree.mem (treesEnd tree).toNat s
 
-/-- The heap's words stand for this state of the specification. -/
-def Heap.Stands (h : Heap) (s : State) : Prop :=
-  Repr h.tree.mem (treesEnd h.tree).toNat s ∧ Reserves h.tree.mem (treesEnd h.tree).toNat s
-
 /-- The heap's words stay where they were. -/
 theorem end_same {m : Mem} {e : UInt64} {s : State} (r : Repr m e.toNat s) (w : Wf m) :
     treesEnd ⟨m, w⟩ = e :=
@@ -33,13 +30,6 @@ theorem end_same {m : Mem} {e : UInt64} {s : State} (r : Repr m e.toNat s) (w : 
 theorem after_wf {m : Mem} {e : UInt64} (h : ∃ s, Repr m e.toNat s ∧ Reserves m e.toNat s)
     (w : Wf m) : ∃ s, Repr m (treesEnd ⟨m, w⟩).toNat s ∧ Reserves m (treesEnd ⟨m, w⟩).toNat s :=
   h.elim fun s r => ⟨s, by rw [end_same r.1]; exact r⟩
-
-theorem after_stands {m : Mem} {e : UInt64} {s : State}
-    (r : Repr m e.toNat s ∧ Reserves m e.toNat s) (w : Wf m) :
-    (⟨⟨m, w⟩, after_wf ⟨s, r⟩ w⟩ : Heap).Stands s := by
-  unfold Heap.Stands
-  simp only
-  rw [end_same r.1]; exact r
 
 /-- What each call leaves, in the form that `Heap` asks for. -/
 theorem kept_of {m m' : Mem} {e : Nat} {s : State} {req : Cada.Heap.Request}

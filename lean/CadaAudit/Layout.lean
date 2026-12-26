@@ -54,24 +54,7 @@ def Role.mayImport : Role → Role → Bool
   | .theorems, _ => true
   | _, r => r ≠ .theorems
 
-/-- The modules that are not in units yet, in the directories they had before. The list
-only gets shorter: the audit refuses an entry whose module is gone. -/
-def unmoved : List Name := [
-  `Cada.Core.Heap, `Cada.Core.HeapAlloc, `Cada.Core.HeapFind, `Cada.Core.HeapFree,
-  `Cada.Core.HeapLists, `Cada.Core.HeapLocate, `Cada.Core.HeapMark, `Cada.Core.HeapReserve,
-  `Cada.Core.HeapSlab, `Cada.Core.HeapStart, `Cada.Core.HeapState, `Cada.Core.HeapTake,
-  `Cada.Core.HeapWords, `Cada.Core.Links, `Cada.Core.SlotBits, `Cada.Refinement.Heap,
-  `Cada.Spec.Heap, `Cada.Theorems.Heap]
-
-/-- The role of a module that has not moved, by its directory. -/
-def unmovedRole? (n : Name) : Option Role :=
-  if !unmoved.contains n then none
-  else match n.components with
-    | [`Cada, `Core, _] => some .impl
-    | [`Cada, d, _] => roleOf? d
-    | _ => none
-
 /-- Whether a module may hold code that runs. -/
-def holdsCode (n : Name) : Bool := moduleRole? n = some .impl || unmovedRole? n = some .impl
+def holdsCode (n : Name) : Bool := moduleRole? n = some .impl
 
 end CadaAudit

@@ -29,7 +29,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "Cada.Pool.Ticket.Spec",
             "Cada.BlockTree.Rebuild.Spec",
             "Cada.BlockTree.Cheapest.Spec",
-            "Cada.Spec.Heap",
+            "Cada.Heap.Spec",
         ],
     )?;
     for (generator, vectors) in [
