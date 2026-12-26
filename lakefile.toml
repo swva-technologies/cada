@@ -29,5 +29,5 @@ leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsErro
 # every promised theorem.
 [[lean_lib]]
 name = "CadaAudit"
-roots = ["CadaAudit.Audit", "CadaAudit.Compiled", "CadaAudit.Surface", "CadaAudit.Examples"]
+roots = ["CadaAudit.Layout", "CadaAudit.Audit", "CadaAudit.Compiled", "CadaAudit.Surface", "CadaAudit.Examples"]
 leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }

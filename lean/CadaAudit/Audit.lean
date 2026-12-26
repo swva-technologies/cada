@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 import Lean
 import Cada
+import CadaAudit.Layout
 
 /-!
 # Audit of the proved allocator cores
@@ -13,10 +14,11 @@ environment and never from source text:
   `axiom` and `native_decide`.
 * **Imports.** Everything a `Cada` module reaches is `Init`, `Std` or
   `Cada`.
-* **Layers.** `Spec` imports nothing above `Spec`, so a specification cannot be
-  written in terms of what is proved about it, or of the code that runs. A core may
-  import a refinement, because the region heap is built on the block tree and rests
-  on the proof of it. A module in no known layer is refused.
+* **Layout.** Every module is a file of a unit, as `Layout.lean` describes, or is on its
+  list of modules that have not moved. `Spec` imports only `Spec`, so a specification
+  cannot be written in terms of what is proved about it, or of the code that runs.
+  `Impl` and `Refinement` import anything but `Theorems`: the region heap is built on
+  the block tree and rests on the proof of it. A file with parts only imports them.
 * **Coverage.** Every file under `lean/Cada/` is a module this audit
   loaded.
 
@@ -30,16 +32,6 @@ open Lean Elab Command
 
 /-- The axioms a proof may rest on. -/
 def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
-
-/-- The layer of a `Cada` module, or `none` in no known layer. -/
-def moduleLayer? : Name → Option Nat
-  | `Cada => some 2
-  | n => match n.components with
-    | `Cada :: `Spec :: _ => some 0
-    | `Cada :: `Theorems :: _ => some 1
-    | `Cada :: `Core :: _ => some 1
-    | `Cada :: `Refinement :: _ => some 1
-    | _ => none
 
 /-- The module a source path under `root` names. -/
 def moduleOfPath (root path : System.FilePath) : Name :=
@@ -84,14 +76,24 @@ run_cmd do
     unless [`Init, `Std, `Cada].contains name.getRoot do
       violations := violations.push s!"{name} is reachable from Cada"
     unless mine do continue
-    let some layer := moduleLayer? name
-      | violations := violations.push s!"{name} is in no known layer"
-        continue
-    for imp in env.header.moduleData[i]!.imports do
-      if let some l := moduleLayer? imp.module then
-        if l > layer then
-          violations := violations.push s!"{name} imports {imp.module} from a higher layer"
     mineDecls := mineDecls ++ env.header.moduleData[i]!.constNames
+    if name == `Cada then continue
+    let imports := (env.header.moduleData[i]!.imports.map (·.module)).filter (·.getRoot == `Cada)
+    if let some role := moduleRole? name then
+      for imp in imports do
+        unless (moduleRole? imp).any role.mayImport do
+          violations := violations.push s!"{name} may not import {imp}"
+      if names.any fun n => n != name && name.isPrefixOf n then
+        unless env.header.moduleData[i]!.constNames.isEmpty && imports.all name.isPrefixOf do
+          violations := violations.push s!"{name} has parts, so it may only import them"
+    else if let some role := unmovedRole? name then
+      for imp in imports do
+        let some r := moduleRole? imp <|> unmovedRole? imp
+          | violations := violations.push s!"{name} imports {imp}, outside the layout"
+            continue
+        if role = .spec && r ≠ .spec then
+          violations := violations.push s!"{name} may not import {imp}"
+    else violations := violations.push s!"{name} is outside the layout"
   -- One traversal shared by all declarations decides. Only if it meets a forbidden
   -- axiom is Lean asked about each declaration, to name the culprits.
   let found := axiomsReached env mineDecls
@@ -112,6 +114,9 @@ run_cmd do
           violations := violations.push s!"{decl} depends on {ax}"
   if audited = 0 then
     violations := violations.push "no Cada declarations found: the audit read nothing"
+  for name in unmoved do
+    unless names.contains name do
+      violations := violations.push s!"{name} is gone: take it off the list of unmoved modules"
   let src : System.FilePath := "lean"
   let files := (← System.FilePath.walkDir (src / "Cada")).filter (·.extension == some "lean")
   if files.isEmpty then

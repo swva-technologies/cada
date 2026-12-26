@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.PoolTicket
-import Cada.Refinement.Pool
-import Cada.Theorems.PoolTicket
+import Cada.Pool.Refinement
+import Cada.Pool.Ticket.Impl
+import Cada.Pool.Ticket.Spec
 
 /-!
 # Slot pool: the core with names meets its specification
@@ -220,7 +220,7 @@ theorem name_run (p : Pool) (c : Call) : (c.run p).name = p.name := by
 noncomputable def Pool.named (p : Pool) : Named := ⟨p.name, p.state⟩
 
 /-- The call with the handle alone. -/
-def onHandle (a : Access) (h : UInt64) : Call :=
+noncomputable def onHandle (a : Access) (h : UInt64) : Call :=
   match a with
   | .resolve => .resolve h
   | .release => .releaseHandle h
@@ -249,7 +249,7 @@ noncomputable def NamedCall.reply (p : Pool) : NamedCall → Reply
   | .present a _ h => (onHandle a h).reply p
 
 /-- The specification's request. -/
-def NamedCall.request (limit : Nat) : NamedCall → NamedRequest
+noncomputable def NamedCall.request (limit : Nat) : NamedCall → NamedRequest
   | .call c => .call (c.request limit)
   | .present a n h => .present a ⟨n.toNat, .decode h.toNat⟩
 
@@ -298,61 +298,5 @@ theorem named_run_eq (cs : List NamedCall) : ∀ p : Pool,
   | cons c cs ih =>
     intro p
     simp only [List.foldl_cons, List.map_cons, ih, limit_named_run, Named.run, named_call_eq]
-
-/-- **A pool refuses every ticket with a name other than the one it was started with**,
-whatever calls came before, with tickets or without, and whatever is asked with it. Its
-slots stay as they were. -/
-theorem other_name_stale (c b f l n : UInt64) (s : Storage c b f l) (cs : List NamedCall)
-    (a : Access) {name : UInt64} (hn : name ≠ n) (h : UInt64) :
-    let q := cs.foldl NamedCall.run (start c b f l n s)
-    let r := (NamedCall.present a name h).run q
-    (NamedCall.present a name h).reply r = .refused .stale ∧ r.state = q.state := by
-  intro q r
-  have e : q.named = _ := named_run_eq cs (start c b f l n s)
-  have k := named_call_eq q (.present a name h)
-  rw [e] at k
-  have := Named.other_name_refused (start c b f l n s).named
-    (cs.map (NamedCall.request (start c b f l n s).limit)) a
-    (t := ⟨name.toNat, .decode h.toNat⟩) (by
-      show name.toNat ≠ (start c b f l n s).name
-      rw [(start_eq c b f l n s).2.2]
-      exact fun x => hn (UInt64.toNat_inj.mp x))
-  simp only [NamedCall.request] at k
-  rw [this, ← e] at k
-  have k := Prod.mk.inj k
-  exact ⟨k.2.symm, (congrArg Named.pool k.1).symm⟩
-
-/-! ## The counts of the pool that runs -/
-
-/-- Each compiled call, with a ticket or without, changes the number of held and of closed
-slots by what it answers. A ticket with another name changes nothing. -/
-theorem call_counts (p : Pool) (c : NamedCall) :
-    match (c.request p.limit).reaching p.name with
-    | some req => Cada.Pool.Counted p.state (c.run p).state req (c.reply (c.run p))
-    | none => (c.run p).state = p.state := by
-  have h := Named.exec_counts p.named (c.request p.limit)
-  rw [named_call_eq] at h
-  rcases e : (c.request p.limit).reaching p.name with _ | req
-  · rw [show p.named.name = p.name from rfl, e] at h; exact congrArg Named.pool h
-  · rw [show p.named.name = p.name from rfl, e] at h; exact h
-
-/-- The compiled `take` succeeds as long as held and closed slots do not fill the pool, after
-any calls, with tickets or without, that make fewer releases than a slot has generations. -/
-theorem take_never_refuses (c b f l n : UInt64) (s : Storage c b f l) (cs : List NamedCall)
-    (hr : Cada.Pool.releases (start c b f l n s).state
-      ((cs.map (NamedCall.request b.toNat)).filterMap (NamedRequest.reaching n.toNat)) <
-      l.toNat + 1 - f.toNat)
-    (hn : (cs.foldl NamedCall.run (start c b f l n s)).state.liveCount +
-      (cs.foldl NamedCall.run (start c b f l n s)).state.closedCount < c.toNat) :
-    ∃ h, (take (cs.foldl NamedCall.run (start c b f l n s))).takeReply = .taken [h] := by
-  obtain ⟨h1, h2, h3⟩ := start_eq c b f l n s
-  have e : (cs.foldl NamedCall.run (start c b f l n s)).state = _ :=
-    (congrArg Named.pool (named_run_eq cs _)).trans (Named.run_pool _ _)
-  have k := take_eq (cs.foldl NamedCall.run (start c b f l n s))
-  simp only [Pool.named, h2, h3] at e
-  rw [e] at hn k
-  obtain ⟨⟨h, s'⟩, e⟩ := Cada.Pool.take_succeeds h1 _ hr hn
-  simp only [Cada.Pool.exec, e] at k
-  exact ⟨h, (Prod.mk.inj k).2.symm⟩
 
 end Cada.Core.Pool

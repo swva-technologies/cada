@@ -6,7 +6,8 @@
 - No `sorry`, `admit`, `axiom` or `native_decide`. `Cada` builds with warnings
   as errors, and its audit allows only `propext`, `Classical.choice` and
   `Quot.sound`.
-- `Cada` imports only `Init` and `Std`. Specifications never import proofs.
+- `Cada` imports only `Init` and `Std`. Specifications never import proofs, and nothing
+  but `Theorems` imports `Theorems`. Files are laid out in units; see decision D12.
 - Every declaration in `Cada` has a docstring. `autoImplicit` is off.
 - A promised statement is restated in `lean/CadaAudit/Surface.lean` in terms a
   reader can check without the library's lemmas. Change it only in a pull request

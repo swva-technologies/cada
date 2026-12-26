@@ -10,7 +10,7 @@ Cada holds the proved memory allocator cores for Odo, a virtual machine monitor
 for the seLe4n microkernel: a block tree, a slot pool and a region heap. They are
 specified and proved in Lean 4, compiled to C and linked into Rust.
 Cada supplies the mechanism; Odo supplies the policy and every kernel call.
-Lean 4.37.1, workspace version `0.15.3`.
+Lean 4.37.1, workspace version `0.16.0`.
 
 The project was called TopoMalloc until 0.6.0. Its general-purpose
 Linux allocator was retired in 0.5.0. Commit `bd318a8` is the last with its code. Do
@@ -38,12 +38,14 @@ Lean, because it compiles the cores. The run in `image` is skipped with a notice
 - **No `sorry`, `admit`, `axiom` or `native_decide`.** `Cada`'s theorems may use
   only `propext`, `Classical.choice` and `Quot.sound`.
 - **`lean/Cada` imports only Lean core and `Std`,** never `CadaTable` or seLe4n.
-  Specifications never import proofs. `lean/CadaAudit/Audit.lean` enforces both.
+  Specifications never import proofs, and only `Theorems` files import `Theorems` files.
+  `lean/CadaAudit/Audit.lean` enforces all of it. New modules go in units (decision D12),
+  never in `Spec/`, `Core/`, `Refinement/` or `Theorems/`, which are being emptied.
 - **A promised statement changes only in `lean/CadaAudit/Surface.lean`,** in a pull
   request that says so. If one turns out false or too strong, stop and report it.
   Never weaken it quietly.
 - **The running code is the proved code.** Never write a core twice, as Rust beside a
-  Lean model. A core is `lean/Cada/Core/`, its proof `lean/Cada/Refinement/`, and its
+  Lean model. A core is a unit's `Impl`, its proof the unit's `Refinement`, and its
   safe Rust face `crates/cada-<core>`. The Rust versions in `crates/cada-image` exist only
   to compare instruction counts; nothing may use them.
 - **A core allocates nothing, never panics, and is total on every input,** with steps

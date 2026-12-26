@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.IndexUpdate
+import Cada.Index.Refinement
+import Cada.Pool.Spec
 
 /-!
 # Slot pool: the core
@@ -25,8 +26,8 @@ generation `g`, and `2 ^ 49` once it has retired.
 
 A `Pool` is memory with a proof that it holds a well-formed pool, so every call
 starts from one and leaves one. A proof has no form at run time: the compiled
-functions take and return the bare pointer. `Cada.Refinement.Pool` proves that
-each call does what `Cada.Spec.Pool` says.
+functions take and return the bare pointer. `Cada.Pool.Refinement` proves that
+each call does what `Cada.Pool.Spec` says.
 -/
 
 namespace Cada.Core.Pool

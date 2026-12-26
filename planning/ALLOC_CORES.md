@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Proved allocator cores for Odo
 
-**Status (2026-12-26, v0.15.3):** specifications written and every statement below
+**Status (2026-12-26, v0.16.0):** specifications written and every statement below
 proved. All three cores run: each is proved to match its specification and linked into
 Rust. Odo can pin them. Seventeen calls, a choice of generations and a name for each pool beyond
 the first brief are done too, for what Odo's plan needs. The Linux allocator that this repository used to hold was
@@ -50,14 +50,14 @@ capabilities and every seLe4n system call. Nothing here depends on seLe4n.
 
 | Path | Holds |
 |------|-------|
-| `lean/Cada/Spec/` | the definitions: `Block`, `BlockTree`, `Rebuild`, `Cheapest`, `Pool`, `PoolTicket`, `Heap` |
-| `lean/Cada/Theorems/` | the proofs |
-| `lean/Cada/Core/` | the code that runs |
-| `lean/Cada/Refinement/` | proofs that it does what the specification says |
+| `lean/Cada/Pool/`, `lean/Cada/Pool/Ticket/` | the pool: `Spec` the definitions, `Impl` the code that runs, `Refinement` the proof that it does what `Spec` says, `Theorems` the other proofs (decision D12) |
+| `lean/Cada/Block/`, `Memory/`, `Word/`, `Index/` | what the three share, laid out the same way |
+| `lean/Cada/Spec/`, `Core/`, `Refinement/`, `Theorems/` | the block tree and the heap, which move to the same layout next |
+| `lean/CadaAudit/Layout.lean` | the layout, and the list of modules that have not moved |
 | `lean/CadaAudit/Surface.lean` | **start here:** every promised statement in one file, checked against its proof |
 | `lean/CadaAudit/Examples.lean` | small runs, checked at build time |
-| `lean/CadaAudit/Audit.lean` | fails the build on another axiom, another import, a proof imported by a specification, or a file nothing imports |
-| `lean/CadaAudit/Compiled.lean` | fails the build if a core compiles to an allocation, a reference count or a call out |
+| `lean/CadaAudit/Audit.lean` | fails the build on another axiom, another import, an import the layout forbids, or a file nothing imports |
+| `lean/CadaAudit/Compiled.lean` | fails the build if a core compiles to an allocation, a reference count or a call out, or if a proof file holds code |
 | `crates/cada-pool`, `crates/cada-tree`, `crates/cada-heap` | the Rust faces of the cores |
 | `crates/build` | the build they share, which links each core by itself |
 | `crates/cada-image` | the test program: replay and instruction counts |
@@ -144,7 +144,7 @@ supplies before the first step. A caller that instead sets supplies aside for
 ### The pool that runs
 
 The running pool is `Cada.Core.Pool`. Names below are in `Cada.Core.Pool` too; the
-proofs are in `lean/Cada/Refinement/Pool.lean`.
+proofs are in `lean/Cada/Pool/Refinement.lean`.
 
 | Fact | Theorem |
 |------|---------|
@@ -612,6 +612,7 @@ they hold, which the brief did not spell out.
 | 18 | Block tree: make a tree again from its list of blocks | done | Y9, for MM6.5 |
 | 19 | Block tree: find the region that takes the fewest merges, and lead to a chosen block | done | kernel calls for a large grant |
 | 20 | Block tree: make all the splits of a `take` in one pass | done | |
+| 21 | Lay out the Lean files in units (decision D12) | pool and what it is built on done; block tree, heap and size-class table to do | |
 
 `plan_at` also hands out a block at an address the caller picks. A range that must go to one
 owner, such as a window that a device can reach, can still be a root or a tree of its own.

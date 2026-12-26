@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.Memory
 import Cada.Core.NodeWord
+import Cada.Memory.Refinement
 
 /-!
 # A tree in memory

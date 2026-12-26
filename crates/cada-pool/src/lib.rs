@@ -2,7 +2,7 @@
 //! A fixed number of slots in memory the caller supplies, with checked handles.
 //!
 //! The pool is Lean code (`Cada.Core.Pool`), compiled and linked by `build.rs`.
-//! `Cada.Refinement.Pool` proves that every call does what `Cada.Spec.Pool` says:
+//! `Cada.Pool.Refinement` proves that every call does what `Cada.Pool.Spec` says:
 //! a live slot is never handed out twice, a stale handle is always refused, and
 //! `take` refuses only when no slot is free. This crate decides nothing. It passes
 //! words to the core and gives its answers types.

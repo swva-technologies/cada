@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out = PathBuf::from(env::var("OUT_DIR")?);
     let script = here.join("image.ld");
     for input in [
-        root.join("lean/Cada/Spec"),
+        root.join("lean/Cada"),
         here.join("PoolVectors.lean"),
         here.join("TreeVectors.lean"),
         here.join("HeapVectors.lean"),
@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         &root,
         &[
             "build",
-            "Cada.Spec.PoolTicket",
+            "Cada.Pool.Ticket.Spec",
             "Cada.Spec.Rebuild",
             "Cada.Spec.Cheapest",
             "Cada.Spec.Heap",

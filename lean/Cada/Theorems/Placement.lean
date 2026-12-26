@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: MIT
+import Cada.Block.Spec
 import Cada.Theorems.BlockTree
 
 /-!
@@ -13,9 +14,6 @@ uncommitted call may change: nothing.
 namespace Cada
 
 /-! ## Counting bytes -/
-
-/-- Whether byte `x` is in `b`. -/
-def Block.holds (b : Block) (x : Nat) : Bool := decide (b.offset ≤ x) && decide (x < b.stop)
 
 /-- A range of `n` bytes that ends by `N` has `n` of the bytes below `N`. -/
 theorem countP_interval (a n : Nat) : ∀ N, a + n ≤ N →

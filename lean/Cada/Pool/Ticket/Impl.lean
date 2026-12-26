@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.PoolClose
+import Cada.Pool.Impl.Close
+import Cada.Pool.Ticket.Spec
 
 /-!
 # Slot pool: calls with a ticket

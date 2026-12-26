@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: MIT
+
 /-!
 # Blocks
 
@@ -38,8 +39,11 @@ def Aligned (b : Block) : Prop := b.offset % b.size = 0
 def Inside (a b : Block) : Prop := b.offset ≤ a.offset ∧ a.stop ≤ b.stop
 
 instance (a b : Block) : Decidable (a.Disjoint b) := inferInstanceAs (Decidable (_ ∨ _))
+
 instance (a b : Block) : Decidable (a.Before b) := inferInstanceAs (Decidable (_ ≤ _))
+
 instance (b : Block) : Decidable b.Aligned := inferInstanceAs (Decidable (_ = _))
+
 instance (a b : Block) : Decidable (a.Inside b) := inferInstanceAs (Decidable (_ ∧ _))
 
 /-- The lower half. Meaningful for a block of order at least 1. -/
@@ -52,5 +56,10 @@ end Block
 
 /-- Total size of a list of blocks. -/
 def bytes (bs : List Block) : Nat := (bs.map Block.size).sum
+
+/-! ## Counting bytes -/
+
+/-- Whether byte `x` is in `b`. -/
+def Block.holds (b : Block) (x : Nat) : Bool := decide (b.offset ≤ x) && decide (x < b.stop)
 
 end Cada

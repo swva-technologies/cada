@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: MIT
+
 /-!
 # Slot pool: specification
 
@@ -404,5 +405,20 @@ def released (s : State) : Request → Nat
 def releases (s : State) : List Request → Nat
   | [] => 0
   | r :: rest => released s r + releases (exec s r).1 rest
+
+/-- How the numbers of held and closed slots go from `s` to `s'` when a call that asked `req`
+answers `reply`. -/
+def Counted (s s' : State) (req : Request) (reply : Reply) : Prop :=
+  match req, reply with
+  | .take, .taken hs | .takeMany _, .taken hs | .takeRun _, .taken hs =>
+    s'.liveCount = s.liveCount + hs.length ∧ s'.closedCount = s.closedCount
+  | .release _, .done | .releaseHandle _, .done =>
+    s'.liveCount + 1 = s.liveCount ∧ s'.closedCount = s.closedCount
+  | .releaseMany _, .released n =>
+    s'.liveCount + n = s.liveCount ∧ s'.closedCount = s.closedCount
+  | .close _, .done => s'.liveCount + 1 = s.liveCount ∧ s'.closedCount = s.closedCount + 1
+  | .reuse _, .done => s'.liveCount = s.liveCount ∧ s'.closedCount + 1 = s.closedCount
+  | .releaseAll, .done => s'.liveCount = 0 ∧ s'.closedCount = s.closedCount
+  | _, _ => s' = s
 
 end Cada.Pool
