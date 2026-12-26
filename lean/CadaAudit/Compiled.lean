@@ -1,11 +1,12 @@
 -- SPDX-License-Identifier: MIT
 import Lean
 import Cada
+import CadaAudit.Layout
 
 /-!
 # Audit of what the cores compile to
 
-Elaborating this file fails unless every function in a `Cada.Core` module is
+Elaborating this file fails unless every function in an `Impl` module of `Cada` is
 compiled to machine-word arithmetic, loads and stores of the caller's words, and
 calls to other such functions. It reads the form Lean's compiler turns into C.
 
@@ -20,6 +21,10 @@ Lean also emits a `_boxed` twin of each function, for calls through a closure. N
 core makes one, so the linker drops the twins, and they are not read here. The
 same goes for the splitters Lean makes for proofs about a `match`. Neither can be
 exported, and a core function that calls one is refused.
+
+A specification may be compiled, because the vectors and the examples run it. No core can
+call it: it is not in an `Impl` module. Nothing written in a `Refinement` or `Theorems`
+module may be compiled at all.
 -/
 
 namespace CadaAudit
@@ -65,6 +70,22 @@ def isSplitter : Name → Bool
   | .str (.str _ m) "splitter" => m.startsWith "match_"
   | _ => false
 
+/-- Whether Lean made a definition for a type or one of its constructors. -/
+def madeForType (env : Environment) (n : Name) : Bool :=
+  isAuxRecursor env n || isNoConfusion env n || env.isProjectionFn n ||
+    match n with
+    | .str p s => match env.find? p with
+      | some (.inductInfo _) => ["ctorIdx", "toCtorIdx", "ctorElim"].contains s
+      | some (.ctorInfo _) => s == "elim"
+      | _ => false
+    | _ => false
+
+/-- Whether a compiled declaration was written by a person, so that `noncomputable` can
+stop it. Lean gives what it makes from another declaration no place in the source. -/
+def isWritten (env : Environment) (n : Name) : CoreM Bool := do
+  if madeForType env n || (privateToUserName n).isInternal then return false
+  return (← findDeclarationRanges? n).isSome
+
 /-- The machine-word operations a core may use. Conversions to and from unbounded
 numbers are left out, because a large one is an object. A product is C's `*`, and a
 quotient C's `/` after a test for zero. -/
@@ -101,7 +122,7 @@ run_cmd do
   let env ← getEnv
   let mut decls : Array Decl := #[]
   for h : i in [0:env.header.moduleNames.size] do
-    if (`Cada.Core).isPrefixOf env.header.moduleNames[i] then
+    if holdsCode env.header.moduleNames[i] then
       let (unread, read) := (compiledDecls env i).partition fun d =>
         isBoxedTwin d.name || isSplitter d.name
       decls := decls ++ read
@@ -128,5 +149,40 @@ run_cmd do
   unless violations.isEmpty do
     throwError m!"compiled-core audit failed:\n{"\n".intercalate violations.toList}"
   logInfo m!"compiled-core audit: {bodies} functions, no allocation and no reference count"
+
+/-- A function that `isWritten` must see. -/
+def plantedPublic (x : Nat) : Nat := x + 1
+
+/-- The same, with a name that Lean changes. -/
+private def plantedPrivate (x : Nat) : Nat := x + 2
+
+/-- A type, for which Lean makes functions of its own. -/
+inductive PlantedType where
+  /-- A constructor. -/
+  | one
+  /-- Another. -/
+  | two (x : Nat)
+
+-- Proofs hold no code: nothing written in a `Refinement` or `Theorems` module is compiled.
+run_cmd do
+  let env ← getEnv
+  for f in [``plantedPublic, ``plantedPrivate] do
+    unless ← liftCoreM (isWritten env f) do throwError m!"the audit misses {f}"
+  for f in [``PlantedType.ctorIdx, ``PlantedType.ctorElim, ``PlantedType.two.elim] do
+    if ← liftCoreM (isWritten env f) then throwError m!"the audit takes {f} for written code"
+  let mut violations : Array String := #[]
+  let mut modules : Nat := 0
+  for h : i in [0:env.header.moduleNames.size] do
+    let name := env.header.moduleNames[i]
+    unless [some .refinement, some .theorems].contains (moduleRole? name) do continue
+    modules := modules + 1
+    for d in compiledDecls env i do
+      if ← liftCoreM (isWritten env d.name) then
+        violations := violations.push s!"{d.name} in {name} is compiled: make it noncomputable"
+  if modules = 0 then
+    violations := violations.push "no proof module found: the audit read nothing"
+  unless violations.isEmpty do
+    throwError m!"compiled-proof audit failed:\n{"\n".intercalate violations.toList}"
+  logInfo m!"compiled-proof audit: {modules} modules hold no code"
 
 end CadaAudit

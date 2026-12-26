@@ -1,53 +1,17 @@
 -- SPDX-License-Identifier: MIT
-/-!
-# Bits of a machine word
+import Cada.Word.Impl
 
-`lowest` finds the lowest set bit. It asks the processor and checks the answer,
-so the compiler's built-in is not trusted: `guess` is opaque to every proof, and
-a wrong guess costs only time.
+/-!
+# Bits of a machine word: what the operations compute
+
+`bit` reads one bit of a word. Each operation is described by the bits of its result:
+`lowest_spec`, `bit_single`, `bit_dropLowest`, `bit_ones` and `bit_and`.
 -/
 
 namespace Cada.Core
 
 /-- Bit `b` of a word. -/
 noncomputable def bit (x : UInt64) (b : Nat) : Bool := x.toNat.testBit b
-
-/-- The processor's count of trailing zeros. Nothing is known about its answer. This
-form of the built-in has a defined result for 0 as well, so the C is defined on every
-word. -/
-@[extern c inline "((uint64_t)__builtin_ctzg((uint64_t)#1, 64))"]
-opaque guess (x : UInt64) : UInt64
-
-/-- One step of a binary search: skips the `w` bits from `c` on if they are all 0.
-`mask` has the low `w` bits set. -/
-@[inline] def skip (x c w mask : UInt64) : UInt64 :=
-  if (x >>> c) &&& mask = 0 then c + w else c
-
-/-- The lowest set bit by binary search, without the processor's help. It is
-written without a loop so that a core that never needs it saves no registers for
-a call to it. -/
-@[inline] def search (x : UInt64) : UInt64 :=
-  let c := skip x 0 32 0xffffffff
-  let c := skip x c 16 0xffff
-  let c := skip x c 8 0xff
-  let c := skip x c 4 0xf
-  let c := skip x c 2 0x3
-  skip x c 1 0x1
-
-/-- The lowest set bit of a word that is not 0. -/
-@[inline] def lowest (x : UInt64) : UInt64 :=
-  let c := guess x &&& 63
-  -- Bit `c` is the lowest exactly when shifting it to the top leaves it alone.
-  if x <<< (63 - c) = 0x8000000000000000 then c else search x
-
-/-- A word with bit `c` alone. -/
-@[inline] def single (c : UInt64) : UInt64 := 1 <<< c
-
-/-- Word `k` of a bitmap whose first `n` bits are set. -/
-@[inline] def ones (n k : UInt64) : UInt64 :=
-  if (k <<< 6) + 64 ≤ n then 0xffffffffffffffff
-  else if k <<< 6 < n then single (n - (k <<< 6)) - 1
-  else 0
 
 /-! ## What they compute -/
 
@@ -181,9 +145,6 @@ theorem bit_xor_single {x c : UInt64} (hc : c.toNat < 64) (hx : bit x c.toNat = 
   · subst e; simp [hx]
   · simp [e, Ne.symm e]
 
-/-- `x` without its lowest set bit. -/
-@[inline] def dropLowest (x : UInt64) : UInt64 := x &&& (x - 1)
-
 theorem bit_dropLowest {x : UInt64} (hx : x ≠ 0) (b : Nat) :
     bit (dropLowest x) b = (bit x b && !decide (b = (lowest x).toNat)) := by
   obtain ⟨-, h2, h3⟩ := lowest_spec hx
@@ -268,5 +229,10 @@ theorem bit_ones {n k : UInt64} (hk : k.toNat ≤ 65536) {b : Nat}
     next h2 =>
       rw [UInt64.lt_iff_toNat_lt, e] at h2
       simp [bit]; omega
+
+/-! ## Bits of word operations -/
+
+theorem bit_and (x y : UInt64) (b : Nat) : bit (x &&& y) b = (bit x b && bit y b) := by
+  simp [bit, UInt64.toNat_and, Nat.testBit_and]
 
 end Cada.Core

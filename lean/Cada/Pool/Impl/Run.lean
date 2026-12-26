@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.Pool
+import Cada.Pool.Impl.State
+import Cada.Pool.Spec
 
 /-!
 # Slot pool: taking consecutive slots
@@ -10,9 +11,6 @@ within one group of 64 slots. It passes over the words once and takes the lowest
 -/
 
 namespace Cada.Core
-
-theorem bit_and (x y : UInt64) (b : Nat) : bit (x &&& y) b = (bit x b && bit y b) := by
-  simp [bit, UInt64.toNat_and, Nat.testBit_and]
 
 theorem bit_shiftRight (x : UInt64) {s : UInt64} (hs : s.toNat < 64) (b : Nat) :
     bit (x >>> s) b = bit x (b + s.toNat) := by

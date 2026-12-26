@@ -1,11 +1,10 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.PoolStart
-import Cada.Core.PoolGive
-import Cada.Core.PoolRun
-import Cada.Core.PoolEnd
-import Cada.Core.PoolClose
-import Cada.Spec.Pool
-import Cada.Theorems.Pool
+import Cada.Pool.Impl.Close
+import Cada.Pool.Impl.End
+import Cada.Pool.Impl.Give
+import Cada.Pool.Impl.Run
+import Cada.Pool.Impl.Start
+import Cada.Pool.Spec
 
 /-!
 # Slot pool: the core meets its specification
@@ -19,16 +18,276 @@ that through any sequence of calls, so every theorem about the specification's
 runs holds for the memory the compiled code leaves behind.
 -/
 
+namespace Cada.Pool
+
+/-! ## One slot at a time -/
+
+theorem countP_set (p : Slot → Bool) : ∀ (l : List Slot) (i : Nat) (x y : Slot), l[i]? = some x →
+    (l.set i y).countP p + (if p x then 1 else 0) = l.countP p + (if p y then 1 else 0) := by
+  intro l
+  induction l with
+  | nil => intro i x y h; simp at h
+  | cons a l ih =>
+    intro i x y h
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+      subst h
+      simp only [List.set_cons_zero, List.countP_cons]; omega
+    | succ i =>
+      simp only [List.getElem?_cons_succ] at h
+      have := ih i x y h
+      simp only [List.set_cons_succ, List.countP_cons]; omega
+
+/-- A pool starts with every slot free. -/
+theorem start_spec {kind : Kind} {n f : Nat} {s : State} (h : start kind n f = .ok s) :
+    s.Invariant ∧ s.kind = kind ∧ s.capacity = n ∧ s.freeCount = n := by
+  unfold start at h
+  split at h
+  · rename_i hn
+    cases h
+    refine ⟨⟨by simpa [State.capacity] using hn.1.1, by simpa [State.capacity] using hn.1.2,
+      hn.2.2, ?_⟩,
+      rfl, by simp [State.capacity], by simp [State.freeCount, List.countP_replicate, Slot.isFree]⟩
+    intro x hx
+    obtain ⟨-, rfl⟩ := List.mem_replicate.mp hx
+    exact hn.2.1
+  · cases h
+
+/-- Free, live, closed and retired slots together are the capacity, in every state. -/
+theorem counts_conserved (s : State) :
+    s.freeCount + s.liveCount + s.closedCount + s.retiredCount = s.capacity := by
+  unfold State.freeCount State.liveCount State.closedCount State.retiredCount State.capacity
+  induction s.slots with
+  | nil => rfl
+  | cons a l ih =>
+    simp only [List.countP_cons, List.length_cons]
+    cases a <;> simp [Slot.isFree, Slot.isLive, Slot.isClosed, Slot.isRetired] <;> omega
+
+/-- What a successful `take` did: it picked the lowest free slot, which nobody
+held, and marked it held under the handle returned. -/
+theorem take_ok {s s' : State} {h : Handle} (e : take s = .ok (h, s')) :
+    s.slots[h.index]? = some (.free h.generation) ∧
+      (∀ j < h.index, ∀ g, s.slots[j]? ≠ some (.free g)) ∧
+      s' = { s with slots := s.slots.set h.index (.live h.generation) } := by
+  unfold take at e
+  split at e
+  · cases e
+  · rename_i i hi
+    split at e
+    · rename_i g hg
+      simp only [Except.ok.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      refine ⟨hg, fun j hj g' hg' => ?_, rfl⟩
+      obtain ⟨_, _, h3⟩ := List.findIdx?_eq_some_iff_getElem.mp hi
+      obtain ⟨hlt, hgj⟩ := List.getElem?_eq_some_iff.mp hg'
+      have := h3 j hj
+      rw [hgj] at this
+      simp [Slot.isFree] at this
+    · cases e
+
+/-- `take` refuses exactly when no slot is free. -/
+theorem take_refuses_iff (s : State) (r : Refusal) :
+    take s = .error r ↔ s.freeCount = 0 ∧ r = .exhausted := by
+  unfold take
+  split
+  · rename_i hn
+    have : s.freeCount = 0 := by
+      unfold State.freeCount
+      rw [List.countP_eq_zero]
+      simpa [List.findIdx?_eq_none_iff] using hn
+    simp [this, eq_comm]
+  · rename_i i hi
+    obtain ⟨hlt, h2, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hi
+    have hpos : s.freeCount ≠ 0 := by
+      unfold State.freeCount
+      exact Nat.pos_iff_ne_zero.mp (List.countP_pos_iff.mpr ⟨_, List.getElem_mem hlt, h2⟩)
+    have hg : s.slots[i]? = some s.slots[i] := List.getElem?_eq_getElem hlt
+    rcases hx : s.slots[i] with g | g | g | _
+    · rw [hx] at hg; simp [hg, hpos]
+    all_goals rw [hx] at h2; simp [Slot.isFree] at h2
+
+/-- What a successful `release` did. -/
+theorem release_ok {s s' : State} {i : Nat} (e : release s i = .ok s') :
+    ∃ g, s.slots[i]? = some (.live g) ∧ s' = { s with slots := s.slots.set i (s.kind.next g) } := by
+  unfold release at e
+  split at e
+  · rename_i g hg; cases e; exact ⟨g, hg, rfl⟩
+  · cases e
+
+/-- `release` is accepted exactly for held slots. -/
+theorem release_accepts_iff (s : State) (i : Nat) : (∃ s', release s i = .ok s') ↔ s.Live i := by
+  unfold release State.Live
+  split
+  · rename_i g hg; simp [hg]
+  · rename_i hn; simpa using fun g hg => hn g hg
+
+/-! ## The invariant, and time
+
+`Later s s'` is all that can happen to a pool: every slot either stays, is taken
+at the generation it had, or moves on for good. -/
+
+/-- How a slot of a tagged pool may change over time. -/
+def Slot.Later : Slot → Slot → Prop
+  | .free g, .free g' => g ≤ g'
+  | .free g, .live g' => g ≤ g'
+  | .live g, .live g' => g ≤ g'
+  | .live g, .free g' => g < g'
+  | .free g, .closed g' => g ≤ g'
+  | .live g, .closed g' => g ≤ g'
+  | .closed g, .closed g' => g ≤ g'
+  | .closed g, .free g' => g < g'
+  | .closed g, .live g' => g < g'
+  | .closed _, .retired => True
+  | .retired, .retired => True
+  | .free _, .retired => True
+  | .live _, .retired => True
+  | .retired, _ => False
+
+theorem Slot.Later.refl (x : Slot) : x.Later x := by cases x <;> simp [Later]
+
+/-- `s'` is reachable in time from `s`, slot by slot. -/
+def State.Later (s s' : State) : Prop :=
+  s'.kind = s.kind ∧ s'.capacity = s.capacity ∧
+    (∀ l, s.kind = .tagged l → ∀ (i : Nat) (x : Slot), s.slots[i]? = some x → ∃ x', s'.slots[i]? = some x' ∧ x.Later x')
+
+theorem later_set {s : State} {i : Nat} {x y : Slot} (hx : s.slots[i]? = some x)
+    (h : ∀ l, s.kind = .tagged l → x.Later y) : s.Later { s with slots := s.slots.set i y } := by
+  refine ⟨rfl, by simp [State.capacity], fun l hk j z hz => ?_⟩
+  by_cases hij : i = j
+  · subst hij
+    rw [hx] at hz
+    cases hz
+    exact ⟨y, by simp [(List.getElem?_eq_some_iff.mp hx).1], h l hk⟩
+  · exact ⟨z, by simp [List.getElem?_set_ne hij, hz], Slot.Later.refl z⟩
+
+theorem invariant_set {s : State} {i : Nat} {y : Slot} (hs : s.Invariant)
+    (h : y.Ok s.kind) :
+    State.Invariant { s with slots := s.slots.set i y } := by
+  refine ⟨by simpa [State.capacity] using hs.1, by simpa [State.capacity] using hs.2.1, hs.2.2.1, ?_⟩
+  intro x hx
+  rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+  · exact hs.2.2.2 x hx
+  · exact h
+
+theorem take_step {s s' : State} {h : Handle} (e : take s = .ok (h, s')) :
+    s.Later s' ∧ (s.Invariant → s'.Invariant ∧ h.Fits) := by
+  obtain ⟨h1, -, rfl⟩ := take_ok e
+  refine ⟨later_set h1 fun _ _ => Nat.le_refl _, fun hs => ?_⟩
+  have hg := hs.2.2.2 _ (List.mem_of_getElem? h1)
+  have hi := (List.getElem?_eq_some_iff.mp h1).1
+  exact ⟨invariant_set hs hg, Nat.lt_of_lt_of_le hi hs.2.1, Nat.lt_of_le_of_lt hg hs.2.2.1⟩
+
+theorem release_step {s s' : State} {i : Nat} (e : release s i = .ok s') :
+    s.Later s' ∧ (s.Invariant → s'.Invariant) := by
+  obtain ⟨g, hg, rfl⟩ := release_ok e
+  refine ⟨later_set hg fun l hk => ?_, fun hs => invariant_set hs ?_⟩
+  · rw [hk]; unfold Kind.next; dsimp only; split <;> simp [Slot.Later]
+  · have hh := hs.2.2.2 _ (List.mem_of_getElem? hg)
+    unfold Kind.next
+    cases hk : s.kind with
+    | plain => rw [hk] at hh; exact hh
+    | tagged l =>
+      dsimp only
+      split
+      · rename_i hlt; exact hlt
+      · exact fun h => nomatch h
+
+/-! ## Runs -/
+
+/-- `takeRun` refuses exactly when no run may have `n` slots, or no group has `n`
+consecutive slots that are free. -/
+theorem takeRun_refuses_iff (s : State) (n : Nat) (r : Refusal) :
+    takeRun s n = .error r ↔ (¬ (0 < n ∧ n ≤ groupSize) ∧ r = .badRun) ∨
+      ((0 < n ∧ n ≤ groupSize) ∧ (∀ i, ¬ s.FreeRun n i) ∧ r = .exhausted) := by
+  unfold takeRun
+  by_cases hn : 0 < n ∧ n ≤ groupSize
+  · rw [ite_eq_left hn]
+    simp only [hn, not_true_eq_false, false_and, true_and, false_or]
+    split
+    · rename_i h
+      rw [List.find?_eq_none] at h
+      have : ∀ i, ¬ s.FreeRun n i := by
+        intro i hi
+        refine h i (List.mem_range.mpr ?_) (decide_eq_true hi)
+        have := hi.2 0 hn.1
+        rw [Nat.add_zero] at this
+        refine Nat.lt_of_not_le fun hle => ?_
+        rw [List.getElem?_eq_none hle] at this
+        cases this
+      simp [this, eq_comm]
+    · rename_i i h
+      have := of_decide_eq_true (List.find?_range_eq_some.mp h).1
+      simp only [reduceCtorEq, false_iff, not_and]
+      exact fun h' => absurd this (h' i)
+  · rw [ite_eq_right hn]
+    simp [hn, eq_comm]
+
+end Cada.Pool
+
 namespace Cada.Core.Pool
 
-open Cada.Pool (Slot Handle Refusal Reply Request State)
+/-- What `endFrom` leaves behind. -/
+structure Ended (m m' : Mem) (i : Nat) : Prop where
+  /-- Each held slot's word moved on, and no other slot changed. -/
+  slots : ∀ j < cap m, m'.read (22 + j) =
+    if i ≤ j ∧ (m.read (22 + j)).toNat % 2 = 1 then nextWord (m.read (22 + j)) (m.read 3)
+      else m.read (22 + j)
+  /-- Nothing else outside the bitmap changed. -/
+  frame : ∀ x, (x < 5 ∨ batchAt m ≤ x) → m'.read x = m.read x
 
+theorem endFrom_spec (p : Pool) (c i : UInt64) (hc : c.toNat = cap p.mem) :
+    Ended p.mem (endFrom p c i hc).mem i.toNat := by
+  induction p, i, hc using endFrom.induct (c := c) with
+  | case1 p i hc h hi ha h1 r ih =>
+    have e1 : (i + 1).toNat = i.toNat + 1 := by
+      have := c.toNat_lt; rw [UInt64.toNat_add]; simp; omega
+    have odd : (p.mem.read (22 + i.toNat)).toNat % 2 = 1 := by
+      have := (toNat_odd _).mp h1; rwa [Mem.get_eq, ha.1] at this
+    have ec : cap (giveBack p.mem p.wf i hi) = cap p.mem := by
+      unfold cap; rw [r.frame 2 (.inl (by omega))]
+    have eb : batchAt (giveBack p.mem p.wf i hi) = batchAt p.mem := by unfold batchAt; rw [ec]
+    have e3 : (giveBack p.mem p.wf i hi).read 3 = p.mem.read 3 := r.frame 3 (.inl (by omega))
+    rw [endFrom, dite_eq_left h, dite_eq_left h1]
+    refine ⟨fun j hj => ?_, fun x hx => ?_⟩
+    · rw [ih.slots j (by rw [ec]; exact hj), r.slots j hj, e1, e3]
+      by_cases e : j = i.toNat
+      · subst e
+        rw [ite_eq_left rfl, ite_eq_right (by omega), ite_eq_left ⟨Nat.le_refl _, odd⟩]
+      · rw [ite_eq_right e]
+        by_cases o : (p.mem.read (22 + j)).toNat % 2 = 1
+        · by_cases l : i.toNat ≤ j
+          · rw [ite_eq_left ⟨by omega, o⟩, ite_eq_left ⟨l, o⟩]
+          · rw [ite_eq_right (by omega), ite_eq_right (by omega)]
+        · rw [ite_eq_right (by omega), ite_eq_right (by omega)]
+    · rw [ih.frame x (by rw [eb]; exact hx), r.frame x hx]
+  | case2 p i hc h hi ha h1 ih =>
+    have e1 : (i + 1).toNat = i.toNat + 1 := by
+      have := c.toNat_lt; rw [UInt64.toNat_add]; simp; omega
+    have even : ¬ (p.mem.read (22 + i.toNat)).toNat % 2 = 1 := by
+      intro o; apply h1; rw [toNat_odd, Mem.get_eq, ha.1]; exact o
+    rw [endFrom, dite_eq_left h, dite_eq_right h1]
+    refine ⟨fun j hj => ?_, ih.frame⟩
+    rw [ih.slots j hj, e1]
+    by_cases e : j = i.toNat
+    · subst e; rw [ite_eq_right (by omega), ite_eq_right (by omega)]
+    · by_cases l : i.toNat ≤ j
+      · by_cases o : (p.mem.read (22 + j)).toNat % 2 = 1
+        · rw [ite_eq_left ⟨by omega, o⟩, ite_eq_left ⟨l, o⟩]
+        · rw [ite_eq_right (by omega), ite_eq_right (by omega)]
+      · rw [ite_eq_right (by omega), ite_eq_right (by omega)]
+  | case3 p i hc h =>
+    have h' : ¬ i.toNat < c.toNat := h
+    rw [endFrom, dite_eq_right h]
+    exact ⟨fun j hj => by rw [ite_eq_right (by omega)], fun _ _ => rfl⟩
+
+open Cada.Pool (Slot Handle Refusal Reply Request State)
 noncomputable section
 
 /-! ## Reading the memory -/
 
 /-- The slot a word stands for. -/
-def slotOf (w : UInt64) : Slot :=
+noncomputable def slotOf (w : UInt64) : Slot :=
   if w.toNat % 2 = 1 then .live (w.toNat / 2)
   else if w.toNat < 2 ^ 49 then .free (w.toNat / 2)
   else if w.toNat < 2 ^ 50 then .retired else .closed ((w.toNat - 2 ^ 50) / 2)
@@ -1161,23 +1420,6 @@ theorem nextUsed_eq (p : Pool) (start : UInt64) :
   simp only [Cada.Pool.exec, Cada.Pool.nextUsed, hl]
   exact Prod.ext k.state.symm k.reply.symm
 
-/-- **The compiled `nextUsed` finds the first slot that is out**, at or after `start`, and
-says under which handle, or that there is none. It changes nothing. This is for every pool
-and every `start`, also one past the end. -/
-theorem nextUsed_first (p : Pool) (start : UInt64) :
-    (nextUsed p start).state = p.state ∧
-      match (nextUsed p start).nextUsedReply with
-      | .held h => start.toNat ≤ h.index ∧ p.state.Holds h ∧
-          ∀ j, start.toNat ≤ j → j < h.index → ¬ p.state.Used j
-      | .closed h => start.toNat ≤ h.index ∧ p.state.Closed h ∧
-          ∀ j, start.toNat ≤ j → j < h.index → ¬ p.state.Used j
-      | .none => ∀ j, start.toNat ≤ j → ¬ p.state.Used j
-      | _ => False := by
-  have k := nextUsed_eq p start
-  simp only [Cada.Pool.exec, Prod.mk.injEq] at k
-  rw [← k.1, ← k.2]
-  exact ⟨rfl, Cada.Pool.nextUsed_spec p.state start.toNat⟩
-
 /-- The first `n` handles in the batch's words. -/
 def Pool.written (p : Pool) (n : Nat) : List Handle :=
   (List.range n).map fun t => .decode (p.mem.read (batchAt p.mem + t)).toNat
@@ -1361,11 +1603,6 @@ theorem write_releaseMany_eq (p : Pool) (hs : List UInt64) :
 
 /-! ## Starting, and any sequence of calls -/
 
-/-- `poolWords` answers 0 for exactly the pools that cannot be. -/
-theorem poolWords_valid (c b : UInt64) :
-    poolWords c b ≠ 0 ↔ (0 < c.toNat ∧ c.toNat ≤ 2 ^ 16) ∧ 0 < b.toNat ∧ b.toNat ≤ c.toNat := by
-  rw [poolWords_ne_zero]; omega
-
 /-- A started pool is the specification's, whatever the memory held. -/
 theorem start_eq (c b f l n : UInt64) (s : Storage c b f l) :
     Cada.Pool.start (.tagged l.toNat) c.toNat f.toNat = .ok (start c b f l n s).state ∧
@@ -1440,7 +1677,7 @@ def Call.reply (p : Pool) : Call → Reply
   | .releaseAll => p.releaseAllReply
 
 /-- The specification's request for a call, in a pool with this batch limit. -/
-def Call.request (limit : Nat) : Call → Request
+noncomputable def Call.request (limit : Nat) : Call → Request
   | .take => .take
   | .takeMany n => .takeMany (min n.toNat limit)
   | .takeRun n => .takeRun (if n.toNat ≤ limit then n.toNat else 0)
@@ -1583,77 +1820,6 @@ theorem run_eq (cs : List Call) : ∀ p : Pool,
   | cons c cs ih =>
     intro p
     simp only [List.foldl_cons, List.map_cons, ih, limit_run, Cada.Pool.run, call_eq]
-
-/-- The specification's theorems hold for the compiled pool. Once the slot a
-handle names is given back, the compiled code refuses that handle for ever,
-whatever calls follow. -/
-theorem released_handle_stale (p : Pool) (h : UInt64) (hh : p.state.Holds (.decode h.toNat))
-    (cs : List Call) :
-    (resolve (cs.foldl Call.run (releaseHandle p h)) h).resolveReply = .refused .stale := by
-  have hr : Cada.Pool.resolve p.state (.decode h.toNat) = .ok (Handle.decode h.toNat).index := by
-    unfold Cada.Pool.resolve
-    rw [show p.state.kind = .tagged (lastGen p.mem) from rfl]
-    exact ite_eq_left hh
-  obtain ⟨s', hs⟩ := (Cada.Pool.release_accepts_iff p.state _).mpr ⟨_, hh⟩
-  have h1 := releaseHandle_eq p h
-  simp only [Cada.Pool.exec, Cada.Pool.releaseHandle, hr, hs, Prod.mk.injEq] at h1
-  have h2 := Cada.Pool.stale_refused rfl hh hs (cs.map (Call.request (releaseHandle p h).limit))
-  have h3 := resolve_eq (cs.foldl Call.run (releaseHandle p h)) h
-  rw [run_eq, ← h1.1] at h3
-  simp only [Cada.Pool.exec, h2.1, Prod.mk.injEq] at h3
-  exact h3.2.symm
-
-/-- So does closing it. And the slot is not handed out before `reuse` is given that handle,
-whatever other calls follow. -/
-theorem closed_handle_stale (p : Pool) (h : UInt64) (hh : p.state.Holds (.decode h.toNat))
-    (cs : List Call) :
-    let q := cs.foldl Call.run (close p h)
-    (resolve q h).resolveReply = .refused .stale ∧
-      (.reuse (.decode h.toNat) ∉ cs.map (Call.request p.limit) →
-        ∀ x, Cada.Pool.take q.state = .ok x → x.1.index ≠ h.toNat % 65536) := by
-  intro q
-  obtain ⟨s', hs⟩ := (Cada.Pool.close_accepts_iff p.state _).mpr ⟨⟨_, rfl⟩, hh⟩
-  have h1 := close_eq p h
-  simp only [Cada.Pool.exec, hs, Prod.mk.injEq] at h1
-  have hl : (close p h).limit = p.limit := limit_run p (.close h)
-  have hc := (Cada.Pool.close_exact hs).2.1
-  have hk : s'.kind = .tagged (lastGen p.mem) := (Cada.Pool.close_step hs).1.1
-  have hq : q.state = Cada.Pool.run s' (cs.map (Call.request p.limit)) := by
-    rw [show q.state = _ from run_eq cs (close p h), ← h1.1, hl]
-  refine ⟨?_, fun hn x e => ?_⟩
-  · have h3 := resolve_eq q h
-    rw [hq] at h3
-    simp only [Cada.Pool.exec, (Cada.Pool.closed_refuses hk hc _).1, Prod.mk.injEq] at h3
-    exact h3.2.symm
-  · rw [hq] at e
-    exact Cada.Pool.closed_not_taken hc _ hn e
-
-/-- So does giving everything back: the compiled code refuses for ever each handle it
-issued before, whatever calls came between and follow. -/
-theorem releaseAll_handle_stale (p : Pool) {h : UInt64} {s : State}
-    (e : Cada.Pool.take p.state = .ok (.decode h.toNat, s)) (before after : List Call) :
-    let q := before.foldl Call.run (take p)
-    (resolve (after.foldl Call.run (releaseAll q)) h).resolveReply = .refused .stale := by
-  intro q
-  have h1 := take_eq p
-  simp only [Cada.Pool.exec, e, Prod.mk.injEq] at h1
-  have h2 := releaseAll_eq q
-  simp only [Cada.Pool.exec, Prod.mk.injEq] at h2
-  have h3 := resolve_eq (after.foldl Call.run (releaseAll q)) h
-  rw [run_eq, ← h2.1, show q.state = _ from run_eq before (take p), ← h1.1] at h3
-  simp only [Cada.Pool.exec, (Cada.Pool.releaseAll_refuses rfl e _ _).1, Prod.mk.injEq] at h3
-  exact h3.2.symm
-
-/-- And a pool started with a range of generations refuses for ever every handle outside
-it, so every handle of a pool that had this memory, or its slots, with another range. -/
-theorem out_of_range_stale (c b f l n : UInt64) (s : Storage c b f l) {h : UInt64}
-    (hh : h.toNat / 65536 < f.toNat ∨ l.toNat < h.toNat / 65536) (cs : List Call) :
-    (resolve (cs.foldl Call.run (start c b f l n s)) h).resolveReply = .refused .stale := by
-  have h3 := resolve_eq (cs.foldl Call.run (start c b f l n s)) h
-  rw [run_eq] at h3
-  simp only [Cada.Pool.exec, (Cada.Pool.out_of_range_refused (start_eq c b f l n s).1 _
-    (x := .decode h.toNat) hh).1, Prod.mk.injEq] at h3
-  exact h3.2.symm
 
 end
 

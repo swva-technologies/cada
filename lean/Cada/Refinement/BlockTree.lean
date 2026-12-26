@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.TreeStart
 import Cada.Core.TreeFits
 import Cada.Core.TreeMerge
 import Cada.Core.TreePlace
+import Cada.Core.TreeStart
 import Cada.Refinement.Carve
 import Cada.Theorems.Placement
 

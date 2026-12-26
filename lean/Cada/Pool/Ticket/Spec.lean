@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Spec.Pool
+import Cada.Pool.Spec
 
 /-!
 # Slot pool: names and tickets

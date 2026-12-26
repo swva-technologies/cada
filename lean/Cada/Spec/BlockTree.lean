@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Spec.Block
+import Cada.Block.Spec
 
 /-!
 # Block tree: specification

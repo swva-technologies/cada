@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.Memory
-import Cada.Core.Word
-import Cada.Spec.Pool
+import Cada.Memory.Refinement
+import Cada.Pool.Spec
+import Cada.Word.Refinement
 
 /-!
 # Region heap: the slots of one slab

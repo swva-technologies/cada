@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Spec.PoolTicket
+import Cada.Pool.Ticket.Spec
 
 /-!
 Runs the pool's specification on pseudo-random requests and prints what it

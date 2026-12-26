@@ -23,7 +23,7 @@ use std::process::Command;
 pub(crate) struct Core {
     /// What the symbols its `@[export]`s name start with, without the last `_`.
     pub(crate) prefix: &'static str,
-    /// The Lean modules with code that runs.
+    /// The Lean modules with code that runs, without the `Cada.` that all start with.
     pub(crate) modules: &'static [&'static str],
     /// The modules of another core that this one calls. They are part of the check
     /// that it stands alone, but that core's own crate links them.
@@ -77,7 +77,7 @@ impl Core {
         let mut lake = Command::new("lake");
         lake.arg("build").current_dir(&root);
         for module in self.modules.iter().chain(self.borrowed) {
-            lake.arg(format!("Cada.Core.{module}:c"));
+            lake.arg(format!("Cada.{module}:c"));
         }
         run(&mut lake)?;
         let prefix = run(Command::new("lake")
@@ -121,8 +121,8 @@ impl Core {
         module: &str,
     ) -> Result<PathBuf, Box<dyn Error>> {
         let generated = root
-            .join(".lake/build/ir/Cada/Core")
-            .join(module)
+            .join(".lake/build/ir/Cada")
+            .join(module.replace('.', "/"))
             .with_extension("c");
         let mut source = format!("#include \"{}\"\n", generated.display());
         for call in self.calls.iter().filter(|call| call.module == module) {
@@ -140,7 +140,7 @@ impl Core {
                  \"{prefix}_{name} is not {c}\");\n"
             ));
         }
-        let path = out.join(module).with_extension("c");
+        let path = out.join(module.replace('.', "_")).with_extension("c");
         fs::write(&path, source)?;
         let object = path.with_extension("o");
         run(Command::new(toolchain.join("bin/clang"))

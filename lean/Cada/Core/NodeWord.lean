@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.Word
 import Cada.Spec.BlockTree
+import Cada.Word.Refinement
 
 /-!
 # The word of a tree node
@@ -24,9 +24,6 @@ namespace Cada.Core
 
 theorem bit_or (x y : UInt64) (b : Nat) : bit (x ||| y) b = (bit x b || bit y b) := by
   simp [bit, UInt64.toNat_or, Nat.testBit_or]
-
-theorem bit_and (x y : UInt64) (b : Nat) : bit (x &&& y) b = (bit x b && bit y b) := by
-  simp [bit, UInt64.toNat_and, Nat.testBit_and]
 
 theorem bit_shl {x c : UInt64} (hc : c.toNat < 64) {b : Nat} (hb : b < 64) :
     bit (x <<< c) b = (decide (c.toNat ≤ b) && bit x (b - c.toNat)) := by

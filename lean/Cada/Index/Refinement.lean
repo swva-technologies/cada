@@ -1,5 +1,155 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.Index
+import Cada.Index.Impl
+
+/-!
+# The free-slot index: finding and changing slots
+
+`findWord_spec` says that the search finds the lowest free slot. `dropSlot_spec` and
+`raiseSlot_spec` say that the index then describes one free slot less, or one more.
+-/
+
+namespace Cada.Core
+
+/-- Word `x` belongs to the index. -/
+def InIndex (cap x : Nat) : Prop :=
+  x = 2 ∨ 5 ≤ x ∧ x < 22 ∨ 22 + cap ≤ x ∧ x < 22 + cap + wordsFor cap
+
+/-- Writes elsewhere leave the index as it was. -/
+theorem Index.frame {m m' : Mem} {cap : Nat} {free free' : Nat → Bool} (h : Index m cap free)
+    (hs : m'.size = m.size) (hr : ∀ x, InIndex cap x → m'.read x = m.read x)
+    (hf : ∀ i < cap, free' i = free i) : Index m' cap free' := by
+  refine ⟨h.pos, h.le, hs ▸ h.room, ?_, ?_, ?_, ?_⟩
+  · rw [hr 2 (.inl rfl)]; exact h.stored
+  · intro j hj b hb
+    rw [hr _ (.inr (.inr ⟨by omega, by omega⟩)), h.leaf j hj b hb]
+    by_cases hi : 64 * j + b < cap
+    · rw [hf _ hi]
+    · simp [hi]
+  · intro k hk b hb
+    rw [hr _ (.inr (.inl ⟨by omega, by omega⟩)), h.mid k hk b hb]
+    by_cases hi : 64 * k + b < wordsFor cap
+    · rw [hr _ (.inr (.inr ⟨by omega, by omega⟩))]
+    · simp [hi]
+  · intro k hk
+    rw [hr 5 (.inr (.inl ⟨by omega, by omega⟩)), h.top k hk]
+    by_cases hi : k < 16
+    · rw [hr _ (.inr (.inl ⟨by omega, by omega⟩))]
+    · simp [hi]
+
+/-! ## Finding the lowest free slot -/
+
+theorem toNat_join {j c : UInt64} (hj : j.toNat ≤ 1024) (hc : c.toNat < 64) :
+    ((j <<< 6) + c).toNat = 64 * j.toNat + c.toNat := by
+  rw [UInt64.toNat_add]; simp [Nat.shiftLeft_eq]; omega
+
+section Find
+
+variable {m : Mem} {cap : Nat} {free : Nat → Bool} (h : Index m cap free)
+include h
+
+/-- A middle word's lowest bit names a leaf word that is not 0. -/
+theorem Index.mid_low {k : Nat} (hk : k < 16) (hne : m.read (6 + k) ≠ 0) :
+    64 * k + (lowest (m.read (6 + k))).toNat < wordsFor cap ∧
+      m.read (22 + cap + (64 * k + (lowest (m.read (6 + k))).toNat)) ≠ 0 := by
+  obtain ⟨h1, h2, _⟩ := lowest_spec hne
+  rw [h.mid k hk _ h1] at h2
+  simpa using h2
+
+/-- A leaf word's lowest bit names a free slot. -/
+theorem Index.leaf_low {j : Nat} (hj : j < wordsFor cap) (hne : m.read (22 + cap + j) ≠ 0) :
+    64 * j + (lowest (m.read (22 + cap + j))).toNat < cap ∧
+      free (64 * j + (lowest (m.read (22 + cap + j))).toNat) = true := by
+  obtain ⟨h1, h2, _⟩ := lowest_spec hne
+  rw [h.leaf j hj _ h1] at h2
+  simpa using h2
+
+theorem Index.leaf_ne {i : Nat} (hi : i < cap) (hf : free i = true) :
+    m.read (22 + cap + i / 64) ≠ 0 := by
+  refine ne_zero_iff_bit.mpr ⟨i % 64, by omega, ?_⟩
+  rw [h.leaf _ (by unfold wordsFor; omega) _ (by omega), show 64 * (i / 64) + i % 64 = i by omega]
+  simp [hi, hf]
+
+theorem Index.mid_ne {j : Nat} (hj : j < wordsFor cap) (hne : m.read (22 + cap + j) ≠ 0) :
+    m.read (6 + j / 64) ≠ 0 := by
+  have := h.words
+  refine ne_zero_iff_bit.mpr ⟨j % 64, by omega, ?_⟩
+  rw [h.mid _ (by omega) _ (by omega), show 64 * (j / 64) + j % 64 = j by omega]
+  simp [hj, hne]
+
+theorem Index.top_ne {k : Nat} (hk : k < 16) (hne : m.read (6 + k) ≠ 0) : m.read 5 ≠ 0 := by
+  refine ne_zero_iff_bit.mpr ⟨k, by omega, ?_⟩
+  rw [h.top _ (by omega)]
+  simp [hk, hne]
+
+/-- The top word is 0 exactly when no slot is free. -/
+theorem Index.empty_iff : m.read 5 = 0 ↔ ∀ i < cap, free i = false := by
+  have hw := h.words
+  constructor
+  · intro h0 i hi
+    cases hf : free i with
+    | false => rfl
+    | true =>
+      exact absurd h0 (h.top_ne (by omega)
+        (h.mid_ne (by omega) (h.leaf_ne hi hf)))
+  · intro ha
+    refine Decidable.byContradiction fun hne => ?_
+    obtain ⟨a1, a2⟩ := h.top_low hne
+    obtain ⟨b1, b2⟩ := h.mid_low a1 a2
+    obtain ⟨c1, c2⟩ := h.leaf_low b1 b2
+    simp [ha _ c1] at c2
+
+end Find
+
+/-- `findWord` returns a word that is not 0, and no slot of a lower word is free. -/
+theorem findWord_spec {m : Mem} {cap : Nat} {free : Nat → Bool} (h : Index m cap free)
+    (hne : m.read 5 ≠ 0) :
+    (findWord m ⟨cap, free, h⟩ hne).toNat < wordsFor cap ∧
+      m.read (22 + cap + (findWord m ⟨cap, free, h⟩ hne).toNat) ≠ 0 ∧
+      ∀ i < cap, i / 64 < (findWord m ⟨cap, free, h⟩ hne).toNat → free i = false := by
+  have hw := h.words
+  have hle := h.le
+  -- it is enough to find the lowest middle word that is not 0
+  have key : ∀ k < 16, m.read (6 + k) ≠ 0 → (∀ k' < k, m.read (6 + k') = 0) →
+      (findWord m ⟨cap, free, h⟩ hne).toNat = 64 * k + (lowest (m.read (6 + k))).toNat →
+      (findWord m ⟨cap, free, h⟩ hne).toNat < wordsFor cap ∧
+        m.read (22 + cap + (findWord m ⟨cap, free, h⟩ hne).toNat) ≠ 0 ∧
+        ∀ i < cap, i / 64 < (findWord m ⟨cap, free, h⟩ hne).toNat → free i = false := by
+    intro k hk h1 h2 e
+    obtain ⟨b0, -, b3⟩ := lowest_spec h1
+    obtain ⟨b1, b2⟩ := h.mid_low hk h1
+    rw [e]
+    refine ⟨b1, b2, fun i hi hlt => ?_⟩
+    cases hf : free i with
+    | false => rfl
+    | true =>
+      exfalso
+      have hj : i / 64 < wordsFor cap := by unfold wordsFor; omega
+      have l1 := h.leaf_ne hi hf
+      have l2 := h.mid_ne hj l1
+      by_cases c : i / 64 / 64 < k
+      · exact l2 (h2 _ c)
+      · have u := h.mid k hk (i / 64 % 64) (by omega)
+        rw [show 64 * k + i / 64 % 64 = i / 64 by omega, b3 _ (by omega)] at u
+        simp [hj, l1] at u
+  by_cases h5 : m.read 6 = 0
+  · obtain ⟨a1, a2⟩ := h.top_low hne
+    obtain ⟨-, -, a3⟩ := lowest_spec hne
+    have b0 := (lowest_spec a2).1
+    have ek : (6 + lowest (m.read 5)).toNat = 6 + (lowest (m.read 5)).toNat :=
+      toNat_addr (by simp) (by omega)
+    refine key _ a1 a2 (fun k' hk' => ?_) ?_
+    · have := h.top k' (by omega)
+      rw [a3 _ hk'] at this
+      simpa [show k' < 16 by omega] using this.symm
+    · unfold findWord
+      simp only [Mem.get_eq, UInt64.reduceToNat, h5, ne_eq, not_true_eq_false, ite_false, ek]
+      exact toNat_join (by omega) b0
+  · refine key 0 (by omega) h5 (fun _ hk => absurd hk (Nat.not_lt_zero _)) ?_
+    unfold findWord
+    simp only [Mem.get_eq, UInt64.reduceToNat]
+    rw [ite_eq_left h5]; simp
+
+end Cada.Core
 
 /-!
 # Changing the free-slot index
@@ -60,88 +210,12 @@ theorem Index.of_levels {m : Mem} {cap : Nat} {free : Nat → Bool} (pos : 0 < c
 
 /-! ## Where the words of slot `i` are -/
 
-section Places
-
-variable {m : Mem} {cap : Nat} {free : Nat → Bool} (h : Index m cap free) {i : UInt64}
-  (hi : i.toNat < cap)
-include h hi
-
-theorem Index.leaf_place : (22 + m.read 2 + (i >>> (6 : UInt64))).toNat = 22 + cap + i.toNat / 64 ∧
-    22 + cap + i.toNat / 64 < m.size ∧ i.toNat / 64 < wordsFor cap := by
-  have hle := h.le
-  have hr := h.room
-  have hs := h.stored
-  have hw : i.toNat / 64 < wordsFor cap := by unfold wordsFor; omega
-  have e : (i >>> (6 : UInt64)).toNat = i.toNat / 64 := by simp [Nat.shiftRight_eq_div_pow]
-  have e1 : (22 + m.read 2).toNat = 22 + cap := by
-    rw [toNat_addr (by simp) (by omega), hs]; rfl
-  refine ⟨?_, by omega, hw⟩
-  rw [toNat_addr (by omega) (by omega), e1, e]
-
-theorem Index.mid_place : (6 + (i >>> (12 : UInt64))).toNat = 6 + i.toNat / 64 / 64 ∧
-    6 + i.toNat / 64 / 64 < 22 := by
-  have hle := h.le
-  have e : (i >>> (12 : UInt64)).toNat = i.toNat / 64 / 64 := by
-    simp [Nat.shiftRight_eq_div_pow, Nat.div_div_eq_div_mul]
-  refine ⟨?_, by omega⟩
-  rw [toNat_addr (by simp) (by omega), e]; rfl
-
-end Places
-
 theorem toNat_low6 (x : UInt64) : (x &&& 63).toNat = x.toNat % 64 := by
   rw [UInt64.toNat_and]
   exact Nat.and_two_pow_sub_one_eq_mod _ 6
 
-theorem toNat_shift6 (x : UInt64) : (x >>> (6 : UInt64)).toNat = x.toNat / 64 := by
-  simp [Nat.shiftRight_eq_div_pow]
-
 theorem toNat_shift12 (x : UInt64) : (x >>> (12 : UInt64)).toNat = x.toNat / 64 / 64 := by
   simp [Nat.shiftRight_eq_div_pow, Nat.div_div_eq_div_mul]
-
-/-- The words of slot `i` are inside the memory. -/
-theorem HasSlot.places {m : Mem} {i : UInt64} (h : HasSlot m i) :
-    (22 + m.read 2 + (i >>> (6 : UInt64))).toNat < m.size ∧
-      (6 + (i >>> (12 : UInt64))).toNat < 22 ∧ 22 < m.size := by
-  obtain ⟨_, _, h, hi⟩ := h
-  have hl := h.leaf_place hi
-  have hk := h.mid_place hi
-  exact ⟨by omega, by omega, h.size_gt⟩
-
-/-- Marks slot `i` as not free. -/
-@[inline] def dropSlot (m : Mem) (i : UInt64) (h : HasSlot m i) : Mem :=
-  have ⟨hl, hk, hs⟩ := h.places
-  let a := 22 + m.get 2 (by simp; omega) + (i >>> (6 : UInt64))
-  have ha : a.toNat < m.size := by simp only [a, Mem.get_eq, UInt64.reduceToNat]; omega
-  let leaf := m.get a ha ^^^ single (i &&& 63)
-  let m1 := m.set a leaf ha
-  if leaf = 0 then
-    let k := 6 + (i >>> (12 : UInt64))
-    have hm : k.toNat < m1.size := by simp only [m1, k, Mem.size_set]; omega
-    let mid := m1.get k hm ^^^ single ((i >>> (6 : UInt64)) &&& 63)
-    let m2 := m1.set k mid hm
-    if mid = 0 then
-      m2.set 5 (m2.get 5 (by simp [m2, m1]; omega) ^^^ single (i >>> (12 : UInt64)))
-        (by simp [m2, m1]; omega)
-    else m2
-  else m1
-
-/-- Marks slot `i` as free. -/
-@[inline] def raiseSlot (m : Mem) (i : UInt64) (h : HasSlot m i) : Mem :=
-  have ⟨hl, hk, hs⟩ := h.places
-  let a := 22 + m.get 2 (by simp; omega) + (i >>> (6 : UInt64))
-  have ha : a.toNat < m.size := by simp only [a, Mem.get_eq, UInt64.reduceToNat]; omega
-  let leaf := m.get a ha
-  let m1 := m.set a (leaf ||| single (i &&& 63)) ha
-  if leaf = 0 then
-    let k := 6 + (i >>> (12 : UInt64))
-    have hm : k.toNat < m1.size := by simp only [m1, k, Mem.size_set]; omega
-    let mid := m1.get k hm
-    let m2 := m1.set k (mid ||| single ((i >>> (6 : UInt64)) &&& 63)) hm
-    if mid = 0 then
-      m2.set 5 (m2.get 5 (by simp [m2, m1]; omega) ||| single (i >>> (12 : UInt64)))
-        (by simp [m2, m1]; omega)
-    else m2
-  else m1
 
 /-- What a change of slot `i`'s free bit does to the memory. -/
 structure Updated (m m' : Mem) (cap : Nat) (free' : Nat → Bool) : Prop where
@@ -201,48 +275,6 @@ theorem Index.replace {m m' : Mem} {cap : Nat} {free free' : Nat → Bool} (h : 
       rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
   · intro x h1 h2
     rw [hr, ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
-
-/-- The memory holds an index that has leaf word `j`. -/
-def HasWord (m : Mem) (j : UInt64) : Prop := ∃ cap free, Index m cap free ∧ j.toNat < wordsFor cap
-
-theorem Index.word_place {m : Mem} {cap : Nat} {free : Nat → Bool} (h : Index m cap free)
-    {j : UInt64} (hj : j.toNat < wordsFor cap) :
-    (22 + m.read 2 + j).toNat = 22 + cap + j.toNat ∧ 22 + cap + j.toNat < m.size ∧
-      (6 + (j >>> (6 : UInt64))).toNat = 6 + j.toNat / 64 ∧ 6 + j.toNat / 64 < 22 := by
-  have hle := h.le
-  have hr := h.room
-  have hs := h.stored
-  have hwd := h.words
-  have e1 : (22 + m.read 2).toNat = 22 + cap := by
-    rw [toNat_addr (by simp) (by omega), hs]; rfl
-  refine ⟨by rw [toNat_addr (by omega) (by omega), e1], by omega, ?_, by omega⟩
-  rw [toNat_addr (by simp) (by rw [toNat_shift6]; omega), toNat_shift6]; rfl
-
-theorem HasWord.places {m : Mem} {j : UInt64} (h : HasWord m j) :
-    (22 + m.read 2 + j).toNat < m.size ∧
-      (6 + (j >>> (6 : UInt64))).toNat < 22 ∧ 22 < m.size := by
-  obtain ⟨_, _, h, hj⟩ := h
-  have := h.word_place hj
-  exact ⟨by omega, by omega, h.size_gt⟩
-
-/-- Leaves the slots of `l` free in leaf word `j`, where some were. The leaf words start
-at `base`. -/
-@[inline] def putLeaf (m : Mem) (base j l : UInt64) (hb : base = 22 + m.read 2)
-    (h : HasWord m j) : Mem :=
-  have ⟨hl, hk, hs⟩ := h.places
-  let a := base + j
-  have ha : a.toNat < m.size := by simp only [a, hb]; omega
-  let m1 := m.set a l ha
-  if l = 0 then
-    let k := 6 + (j >>> (6 : UInt64))
-    have hm : k.toNat < m1.size := by simp only [m1, k, Mem.size_set]; omega
-    let mid := m1.get k hm ^^^ single (j &&& 63)
-    let m2 := m1.set k mid hm
-    if mid = 0 then
-      m2.set 5 (m2.get 5 (by simp [m2, m1]; omega) ^^^ single (j >>> (6 : UInt64)))
-        (by simp [m2, m1]; omega)
-    else m2
-  else m1
 
 theorem putLeaf_spec {m : Mem} {cap : Nat} {free free' : Nat → Bool} (h : Index m cap free)
     (j l : UInt64) (hj : j.toNat < wordsFor cap) (n1 : m.read (22 + cap + j.toNat) ≠ 0)
@@ -358,28 +390,6 @@ theorem dropSlot_spec {m : Mem} {cap : Nat} {free : Nat → Bool} (h : Index m c
 
 theorem or_single_ne_zero (x : UInt64) {c : UInt64} (hc : c.toNat < 64) : x ||| single c ≠ 0 :=
   ne_zero_iff_bit.mpr ⟨c.toNat, hc, by simp [bit_or_single hc]⟩
-
-/-- Leaves the slots of `l` free in leaf word `j`: those that were, and others. The leaf
-words start at `base`. -/
-@[inline] def growLeaf (m : Mem) (base j l : UInt64) (hb : base = 22 + m.read 2)
-    (h : HasWord m j) : Mem :=
-  have ⟨hl, hk, hs⟩ := h.places
-  let a := base + j
-  have ha : a.toNat < m.size := by simp only [a, hb]; omega
-  let old := m.get a ha
-  let m1 := m.set a l ha
-  if old = 0 then
-    if l = 0 then m1
-    else
-      let k := 6 + (j >>> (6 : UInt64))
-      have hm : k.toNat < m1.size := by simp only [m1, k, Mem.size_set]; omega
-      let mid := m1.get k hm
-      let m2 := m1.set k (mid ||| single (j &&& 63)) hm
-      if mid = 0 then
-        m2.set 5 (m2.get 5 (by simp [m2, m1]; omega) ||| single (j >>> (6 : UInt64)))
-          (by simp [m2, m1]; omega)
-      else m2
-  else m1
 
 theorem growLeaf_spec {m : Mem} {cap : Nat} {free free' : Nat → Bool} (h : Index m cap free)
     (j l : UInt64) (hj : j.toNat < wordsFor cap) (n1 : m.read (22 + cap + j.toNat) ≠ 0 → l ≠ 0)

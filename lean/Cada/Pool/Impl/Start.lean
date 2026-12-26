@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.Pool
+import Cada.Pool.Impl.State
+import Cada.Pool.Spec
 
 /-!
 # Slot pool: starting one

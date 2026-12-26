@@ -12,6 +12,7 @@ decisions ended with it. Numbers are never reused.
 | D9 | Direction | proved allocator cores for Odo; the Linux allocator is retired |
 | D10 | Name | Cada, short for cadastre |
 | D11 | Linking a core | compiled alone, without Lean's runtime, over the caller's words |
+| D12 | Layout of the Lean files | one directory for each thing specified, with `Spec`, `Impl`, `Refinement` and `Theorems` |
 
 ## D3 — Build orchestration
 
@@ -96,3 +97,34 @@ without Lean's runtime. The cores here do the same, and keep state as well:
   for every capacity.
 - Cores may multiply and divide 64-bit words, which the heap needs for slot numbers. Lean
   compiles a product to C's `*`, and a quotient to a test for zero and C's `/`.
+
+## D12 — Units
+
+Decided by the maintainer on 2026-12-26, for every Lean project in the family. A unit is
+one directory for each thing that is specified, such as `Cada/Pool/`. It holds up to four
+files:
+
+- `Spec.lean`: types, definitions and the predicates that theorems are about.
+- `Impl.lean`: the code that runs. It holds a theorem only if that code needs it.
+- `Refinement.lean`: the proof that `Impl` does what `Spec` says, with its lemmas, and
+  what other units' code needs to know.
+- `Theorems.lean`: everything else that is proved.
+
+A long file is a directory of the same name, and the plain file beside it only imports the
+parts. Moving a declaration never changes its name, so `Cada.Core.Pool.take` is in
+`Cada/Pool/Impl/Take.lean`.
+
+`Spec` imports only `Spec`. `Impl` and `Refinement` import anything but `Theorems`.
+`lean/CadaAudit/Audit.lean` fails on any other import and on a module outside the layout.
+Two points are particular to Cada:
+
+- **Specifications stay compiled.** The vectors and the examples run them, and so does
+  Odo. No core can call one, because `lean/CadaAudit/Compiled.lean` refuses a call to
+  anything outside an `Impl` module. It also refuses compiled code in `Refinement` and
+  `Theorems`.
+- **What a core's words mean is defined in `Impl`** when the code needs it. `Pool.Wf` is an
+  example: the compiled type `Pool` carries a proof of it.
+
+The block tree, the region heap and the size-class table have not moved yet. The modules of
+`Cada` that remain are listed in `lean/CadaAudit/Layout.lean`, and the list only gets
+shorter.
