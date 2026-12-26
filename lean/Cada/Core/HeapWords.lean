@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: MIT
+import Cada.BlockTree.Refinement.Calls
+import Cada.BlockTree.Theorems.Steps
 import Cada.Core.Links
 import Cada.Core.SlotBits
-import Cada.Refinement.BlockTree
 import Cada.Theorems.Heap
 
 /-!

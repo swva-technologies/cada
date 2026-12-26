@@ -57,19 +57,11 @@ def Role.mayImport : Role → Role → Bool
 /-- The modules that are not in units yet, in the directories they had before. The list
 only gets shorter: the audit refuses an entry whose module is gone. -/
 def unmoved : List Name := [
-  `Cada.Core.BlockTree, `Cada.Core.Heap, `Cada.Core.HeapAlloc, `Cada.Core.HeapFind,
-  `Cada.Core.HeapFree, `Cada.Core.HeapLists, `Cada.Core.HeapLocate, `Cada.Core.HeapMark,
-  `Cada.Core.HeapReserve, `Cada.Core.HeapSlab, `Cada.Core.HeapStart, `Cada.Core.HeapState,
-  `Cada.Core.HeapTake, `Cada.Core.HeapWords, `Cada.Core.Links, `Cada.Core.NodeWord,
-  `Cada.Core.SlotBits, `Cada.Core.TreeCarve, `Cada.Core.TreeCheapest, `Cada.Core.TreeEdit,
-  `Cada.Core.TreeFits, `Cada.Core.TreeMerge, `Cada.Core.TreePlace, `Cada.Core.TreePlan,
-  `Cada.Core.TreeRebuild, `Cada.Core.TreeShape, `Cada.Core.TreeSplits, `Cada.Core.TreeStart,
-  `Cada.Core.TreeStep, `Cada.Core.TreeTake, `Cada.Core.TreeWalk, `Cada.Refinement.BlockTree,
-  `Cada.Refinement.Carve, `Cada.Refinement.Cheapest, `Cada.Refinement.Division,
-  `Cada.Refinement.Heap, `Cada.Refinement.Rebuild, `Cada.Spec.BlockTree, `Cada.Spec.Cheapest,
-  `Cada.Spec.Heap, `Cada.Spec.Rebuild, `Cada.Theorems.Admission, `Cada.Theorems.BlockTree,
-  `Cada.Theorems.Cheapest, `Cada.Theorems.Division, `Cada.Theorems.Heap,
-  `Cada.Theorems.Placement, `Cada.Theorems.Rebuild, `Cada.Theorems.Tree]
+  `Cada.Core.Heap, `Cada.Core.HeapAlloc, `Cada.Core.HeapFind, `Cada.Core.HeapFree,
+  `Cada.Core.HeapLists, `Cada.Core.HeapLocate, `Cada.Core.HeapMark, `Cada.Core.HeapReserve,
+  `Cada.Core.HeapSlab, `Cada.Core.HeapStart, `Cada.Core.HeapState, `Cada.Core.HeapTake,
+  `Cada.Core.HeapWords, `Cada.Core.Links, `Cada.Core.SlotBits, `Cada.Refinement.Heap,
+  `Cada.Spec.Heap, `Cada.Theorems.Heap]
 
 /-- The role of a module that has not moved, by its directory. -/
 def unmovedRole? (n : Name) : Option Role :=

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
+import Cada.BlockTree.Theorems.Placement
 import Cada.Pool.Theorems
 import Cada.Spec.Heap
-import Cada.Theorems.Placement
 
 /-!
 # Region heap: theorems

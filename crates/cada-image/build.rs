@@ -27,8 +27,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         &[
             "build",
             "Cada.Pool.Ticket.Spec",
-            "Cada.Spec.Rebuild",
-            "Cada.Spec.Cheapest",
+            "Cada.BlockTree.Rebuild.Spec",
+            "Cada.BlockTree.Cheapest.Spec",
             "Cada.Spec.Heap",
         ],
     )?;

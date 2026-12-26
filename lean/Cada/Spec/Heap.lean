@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
+import Cada.BlockTree.Spec
 import Cada.Pool.Spec
-import Cada.Spec.BlockTree
 
 /-!
 # Region heap: specification
