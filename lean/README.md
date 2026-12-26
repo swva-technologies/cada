@@ -36,10 +36,11 @@ A unit's directory holds up to four files:
 
 | Path | Charter |
 |------|---------|
-| `CadaTable/Generated/SizeClasses.lean` | the generated table: 72 classes up to 32 KiB |
-| `CadaTable/SizeClass.lean` | table predicates, and the spacing, layout and coverage lemmas |
-| `CadaTable/Theorems/SizeClass.lean` | coverage, minimality and spacing for the generated table |
-| `CadaTable/Range.lean` | byte ranges, for the layout lemmas |
+| `CadaTable/SizeClass/Spec.lean` | what a table is, when it is sound, and the lookup |
+| `CadaTable/SizeClass/Impl/Table.lean` | the generated table: 72 classes up to 32 KiB |
+| `CadaTable/SizeClass/Impl/Checks.lean` | the checks that `lake exe check` runs on it |
+| `CadaTable/SizeClass/Theorems.lean` | spacing, layout, coverage and minimality |
+| `CadaTable/Range/` | byte ranges, for the layout lemmas |
 | `Check.lean` | `lake exe check` |
 
 The table is too large for the kernel to reduce, so its theorems take the evaluated

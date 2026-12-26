@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Proved allocator cores for Odo
 
-**Status (2026-12-26, v0.18.0):** specifications written and every statement below
+**Status (2026-12-26, v0.19.0):** specifications written and every statement below
 proved. All three cores run: each is proved to match its specification and linked into
 Rust. Odo can pin them. Seventeen calls, a choice of generations and a name for each pool beyond
 the first brief are done too, for what Odo's plan needs. The Linux allocator that this repository used to hold was
@@ -613,7 +613,7 @@ they hold, which the brief did not spell out.
 | 18 | Block tree: make a tree again from its list of blocks | done | Y9, for MM6.5 |
 | 19 | Block tree: find the region that takes the fewest merges, and lead to a chosen block | done | kernel calls for a large grant |
 | 20 | Block tree: make all the splits of a `take` in one pass | done | |
-| 21 | Lay out the Lean files in units (decision D12) | the three cores done; size-class table to do | |
+| 21 | Lay out the Lean files in units (decision D12) | done | |
 
 `plan_at` also hands out a block at an address the caller picks. A range that must go to one
 owner, such as a window that a device can reach, can still be a root or a tree of its own.

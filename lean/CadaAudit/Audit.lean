@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 import Lean
 import Cada
+import CadaTable
 import CadaAudit.Layout
 
 /-!
@@ -14,12 +15,12 @@ environment and never from source text:
   `axiom` and `native_decide`.
 * **Imports.** Everything a `Cada` module reaches is `Init`, `Std` or
   `Cada`.
-* **Layout.** Every module is a file of a unit, as `Layout.lean` describes. `Spec` imports
-  only `Spec`, so a specification cannot be written in terms of what is proved about it, or
-  of the code that runs.
+* **Layout.** Every module of `Cada` and `CadaTable` is a file of a unit, as `Layout.lean`
+  describes. `Spec` imports only `Spec`, so a specification cannot be written in terms of
+  what is proved about it, or of the code that runs.
   `Impl` and `Refinement` import anything but `Theorems`: the region heap is built on
   the block tree and rests on the proof of it. A file with parts only imports them.
-* **Coverage.** Every file under `lean/Cada/` is a module this audit
+* **Coverage.** Every file under `lean/Cada/` and `lean/CadaTable/` is a module this audit
   loaded.
 
 `cargo xtask lean` elaborates it every time: a cached build would not notice a
@@ -58,6 +59,23 @@ partial def axiomsReached (env : Environment) (todo : Array Name) : Array Name :
       unless seen.contains c do todo := todo.push c
   return axioms
 
+/-- What breaks the layout in the module at `i`, if it is in units. -/
+def layoutViolations (env : Environment) (i : Nat) : Array String := Id.run do
+  let names := env.header.moduleNames
+  let name := names[i]!
+  if !laidOut.contains name.getRoot || laidOut.contains name then return #[]
+  let some role := moduleRole? name | return #[s!"{name} is outside the layout"]
+  let mut violations : Array String := #[]
+  let imports := (env.header.moduleData[i]!.imports.map (·.module)).filter
+    (laidOut.contains ·.getRoot)
+  for imp in imports do
+    unless (moduleRole? imp).any role.mayImport do
+      violations := violations.push s!"{name} may not import {imp}"
+  if names.any fun n => n != name && name.isPrefixOf n then
+    unless env.header.moduleData[i]!.constNames.isEmpty && imports.all name.isPrefixOf do
+      violations := violations.push s!"{name} has parts, so it may only import them"
+  return violations
+
 run_cmd do
   let env ← getEnv
   let names := env.header.moduleNames
@@ -77,17 +95,6 @@ run_cmd do
       violations := violations.push s!"{name} is reachable from Cada"
     unless mine do continue
     mineDecls := mineDecls ++ env.header.moduleData[i]!.constNames
-    if name == `Cada then continue
-    let imports := (env.header.moduleData[i]!.imports.map (·.module)).filter (·.getRoot == `Cada)
-    let some role := moduleRole? name
-      | violations := violations.push s!"{name} is outside the layout"
-        continue
-    for imp in imports do
-      unless (moduleRole? imp).any role.mayImport do
-        violations := violations.push s!"{name} may not import {imp}"
-    if names.any fun n => n != name && name.isPrefixOf n then
-      unless env.header.moduleData[i]!.constNames.isEmpty && imports.all name.isPrefixOf do
-        violations := violations.push s!"{name} has parts, so it may only import them"
   -- One traversal shared by all declarations decides. Only if it meets a forbidden
   -- axiom is Lean asked about each declaration, to name the culprits.
   let found := axiomsReached env mineDecls
@@ -108,13 +115,17 @@ run_cmd do
           violations := violations.push s!"{decl} depends on {ax}"
   if audited = 0 then
     violations := violations.push "no Cada declarations found: the audit read nothing"
+  for i in [0:names.size] do
+    violations := violations ++ layoutViolations env i
   let src : System.FilePath := "lean"
-  let files := (← System.FilePath.walkDir (src / "Cada")).filter (·.extension == some "lean")
-  if files.isEmpty then
-    violations := violations.push "no Lean files found under lean/Cada"
-  for file in files do
-    unless names.contains (moduleOfPath src file) do
-      violations := violations.push s!"{file} is not imported from Cada.lean"
+  for library in laidOut do
+    let files := (← System.FilePath.walkDir (src / library.toString)).filter
+      (·.extension == some "lean")
+    if files.isEmpty then
+      violations := violations.push s!"no Lean files found under lean/{library}"
+    for file in files do
+      unless names.contains (moduleOfPath src file) do
+        violations := violations.push s!"{file} is not imported from {library}.lean"
   unless violations.isEmpty do
     throwError m!"Cada audit failed:\n{"\n".intercalate violations.toList}"
   logInfo m!"Cada audit: {audited} declarations, standard axioms and Init/Std imports only"

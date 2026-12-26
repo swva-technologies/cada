@@ -1,138 +1,22 @@
 -- SPDX-License-Identifier: MIT
-/-
-The size-class model and its §9.4/§9.5 proofs (plan 02 W1-4, DD-1).
+import CadaTable.Range.Theorems
+import CadaTable.SizeClass.Impl.Checks
 
-Three layers, smallest blast radius first (so a generator change re-checks
-cheaply rather than re-proving the whole table):
+/-!
+# Size classes: theorems
 
-* `SizeClassRow` + the decidable well-formedness predicate `tableOk` (§9.3/§9.5).
-  The `check` executable replays the *generated tuned table* (the single source of
-  truth — 72 non-uniform classes to 32 KiB) through it, closing the DD-1 loop on
-  the Lean side.
-* `Params` + `buildTable` (W1-4a): a *parameterized uniform* table that derives
-  from build constants with no hand-written literals — a pure function of its
-  parameters. It is the vehicle for the general §9.4/§9.5 obligations below; it is
-  **not** the emitted table (the runtime table is the tuned, non-uniform one, whose
-  coverage is proved separately — see `CadaTable.Theorems.SizeClass`).
-* The machine-checked obligations (W1-4b..e) for `buildTable`: the spacing-dominated
-  ratio bound (§9.4), the alignment-dominated waste caveat (§9.4), the layout lemmas
-  (§9.5), and lookup totality/coverage (`buildTable_covers`, §9.5). The named
-  `size_class_table_covers_all_small_requests` (§33.4) for the *generated tuned*
-  table lives in `CadaTable.Theorems.SizeClass`, discharged from the decidable
-  per-granule predicate `coversAllB` that `lake exe check` evaluates (the tuned
-  lookup is too large to reduce in the kernel).
+* For the uniform table, with any valid parameters: the spacing and waste bounds, the slab
+  layout, and `buildTable_covers`.
+* For the generated table, from the checks that `lake exe check` evaluates:
+  `size_class_table_covers_all_small_requests`, `size_class_lookup_minimal` and
+  `generated_table_spacing`. No theorem uses `native_decide`.
 -/
-import CadaTable.Range
 
 namespace CadaTable
 
-/-- One size class. Field names match the generated table. -/
-structure SizeClassRow where
-  size : Nat
-  align : Nat
-  slabPages : Nat
-  objectsPerSlab : Nat
-  batch : Nat
-  maxLocalCapacity : Nat
-  deriving Repr, DecidableEq
+open CadaTable.Generated
 
-/-- A natural number is a power of two. -/
-def isPow2 (n : Nat) : Bool :=
-  n != 0 && Nat.land n (n - 1) == 0
-
-/-- Per-row invariants (§9.3 alignment, §9.5 slab layout and batch bounds). -/
-def rowOk (pageSize quantum : Nat) (r : SizeClassRow) : Bool :=
-  r.size != 0
-    && r.align != 0
-    && isPow2 r.align
-    && r.size % r.align == 0          -- §9.3 third constraint (load-bearing)
-    && r.size % quantum == 0          -- granule-lookup soundness
-    && Nat.ble r.align r.size         -- align ≤ size
-    && r.slabPages != 0               -- ≥ 1
-    && r.objectsPerSlab != 0          -- ≥ 1
-    && r.objectsPerSlab == r.slabPages * pageSize / r.size   -- exact packing
-    && Nat.ble (r.objectsPerSlab * r.size) (r.slabPages * pageSize)  -- fits the span
-    && r.batch != 0                   -- ≥ 1
-    && Nat.ble r.batch r.maxLocalCapacity   -- §9.5 batch ≤ capacity
-
-/-- Sizes are strictly increasing. (Bool-valued comparisons so the predicate is
-decidable by evaluation; `Nat.blt`/`Nat.ble` return `Bool`, unlike `<`/`≤`.) -/
-def monotone : List SizeClassRow → Bool
-  | [] => true
-  | [_] => true
-  | a :: b :: rest => Nat.blt a.size b.size && monotone (b :: rest)
-
-/-- §9.4 per-range geometric spacing, as a `Bool` on an adjacent pair `(a, b)`: tiny
-classes (≤ 48 B) are alignment-dominated (ratio ≤ 2/1); above that the ratio tightens to
-4/3 (≤ 128 B), 6/5 (≤ 1024 B), and 9/8 (larger). Mirrors the size-class generator's §9.4
-policy check (`tools/size-class-gen/src/model.rs`), so the Lean side re-verifies the
-*shipped* table — not only the parameterized one. -/
-def spacingStepB (a b : SizeClassRow) : Bool :=
-  if b.size ≤ 48 then Nat.ble b.size (2 * a.size)
-  else if b.size ≤ 128 then Nat.ble (b.size * 3) (4 * a.size)
-  else if b.size ≤ 1024 then Nat.ble (b.size * 5) (6 * a.size)
-  else Nat.ble (b.size * 8) (9 * a.size)
-
-/-- §9.4 spacing over a whole table: every adjacent pair is within range ratio. Bool-valued
-(decidable by evaluation), like `monotone`. -/
-def spacingOk : List SizeClassRow → Bool
-  | [] => true
-  | [_] => true
-  | a :: b :: rest => spacingStepB a b && spacingOk (b :: rest)
-
-/-- Whole-table well-formedness: non-empty, every row sound, strictly
-increasing, and the largest class equals `smallMax` (coverage upper bound). -/
-def tableOk (pageSize quantum smallMax : Nat) (rows : List SizeClassRow) : Bool :=
-  !rows.isEmpty
-    && rows.all (rowOk pageSize quantum)
-    && monotone rows
-    && (match rows.getLast? with
-        | some last => last.size == smallMax
-        | none => false)
-
-/- ------------------------------------------------------------------------- -/
-/- W1-4a — the parameterized builder (no literals: the table derives from the constants below). -/
-/- ------------------------------------------------------------------------- -/
-
-/-- The build constants the table derives from (§9.4 / Appendix C). -/
-structure Params where
-  /-- Allocator page size in bytes. -/
-  page : Nat
-  /-- Alignment quantum (minimum class spacing), a power of two. -/
-  quantum : Nat
-  /-- Smallest class size (`= quantum`). -/
-  tinyMin : Nat
-  /-- Largest small-path request the table serves. -/
-  smallMax : Nat
-  /-- Middle→front transfer batch. -/
-  batch : Nat
-  /-- Per-CPU hard capacity (`batch ≤ cap`). -/
-  cap : Nat
-  deriving Repr, DecidableEq
-
-/-- The build constants are internally consistent. Every W1-4 obligation takes
-this as its hypothesis, so nothing below is proved for a degenerate table.
-`@[reducible]` so the concrete generated parameters can be checked by `decide`. -/
-@[reducible] def Params.Valid (p : Params) : Prop :=
-  0 < p.page ∧ 0 < p.quantum ∧ isPow2 p.quantum = true ∧ p.quantum ∣ p.smallMax ∧
-    p.tinyMin = p.quantum ∧ 0 < p.smallMax ∧ p.smallMax ≤ p.page ∧
-    0 < p.batch ∧ p.batch ≤ p.cap
-
-/-- Class `k` (1-based): `k` quanta wide, quantum-aligned, exact-packed into one
-page. The objects-per-slab count is computed (`floor(page / size)`), never
-written by hand. -/
-def buildRow (p : Params) (k : Nat) : SizeClassRow :=
-  { size := k * p.quantum
-    align := p.quantum
-    slabPages := 1
-    objectsPerSlab := p.page / (k * p.quantum)
-    batch := p.batch
-    maxLocalCapacity := p.cap }
-
-/-- The whole table: classes `1·quantum, 2·quantum, …, smallMax`. A pure function
-of `p` — the W1-4a deliverable. -/
-def buildTable (p : Params) : List SizeClassRow :=
-  (List.range' 1 (p.smallMax / p.quantum)).map (buildRow p)
+/-! ## A table built from its parameters -/
 
 @[simp] theorem buildTable_length (p : Params) :
     (buildTable p).length = p.smallMax / p.quantum := by
@@ -147,9 +31,7 @@ theorem buildTable_get? (p : Params) (i : Nat) (h : i < p.smallMax / p.quantum) 
 @[simp] theorem buildRow_size (p : Params) (k : Nat) : (buildRow p k).size = k * p.quantum := rfl
 @[simp] theorem buildRow_align (p : Params) (k : Nat) : (buildRow p k).align = p.quantum := rfl
 
-/- ------------------------------------------------------------------------- -/
-/- W1-4b — spacing-dominated regime (§9.4): bound the per-class spacing ratio. -/
-/- ------------------------------------------------------------------------- -/
+/-! ## Where spacing decides -/
 
 /-- **Spacing-dominated bound (§9.4).** For quantum-spaced classes (each class is
 one quantum wider than the previous), once the previous class is at least `Wden`
@@ -173,13 +55,7 @@ theorem buildRow_quantum_spaced (p : Params) (k : Nat) :
     (buildRow p (k + 1)).size = (buildRow p k).size + p.quantum := by
   simp only [buildRow_size]; rw [Nat.add_one_mul]
 
-/- ------------------------------------------------------------------------- -/
-/- W1-4c — alignment-dominated regime (§9.4): waste is bounded by the quantum. -/
-/- ------------------------------------------------------------------------- -/
-
-/-- The class size a request rounds up to under quantum spacing: the smallest
-multiple of `quantum` that is `≥ req`. -/
-def roundedSize (quantum req : Nat) : Nat := ((req - 1) / quantum + 1) * quantum
+/-! ## Where alignment decides -/
 
 /-- The rounded size never under-serves the request (§9.5 "mapped class size is
 at least requested size"). -/
@@ -217,9 +93,7 @@ theorem roundedSize_pred_lt (quantum req : Nat) (hq : 0 < quantum) (h1 : 1 ≤ r
     Nat.mul_comm _ _
   omega
 
-/- ------------------------------------------------------------------------- -/
-/- W1-4d — layout lemmas (§9.5): alignment-multiple, slab-fit, slot disjoint.  -/
-/- ------------------------------------------------------------------------- -/
+/-! ## The layout of a slab -/
 
 /-- §9.3 third constraint: `size(c)` is an integer multiple of `align(c)`. Under
 quantum spacing `align = quantum` and `size = k·quantum`, so divisibility holds
@@ -236,9 +110,6 @@ theorem buildRow_objects_fit (p : Params) (k : Nat) :
     (buildRow p k).objectsPerSlab * (buildRow p k).size ≤ (buildRow p k).slabPages * p.page := by
   simp only [buildRow, Nat.one_mul]
   exact Nat.div_mul_le_self _ _
-
-/-- The byte range of object `i` in a slab based at `base` with stride `size`. -/
-def slabSlot (base size i : Nat) : Range := ⟨base + i * size, size⟩
 
 /-- Distinct slab slots are disjoint (§9.5 "object ranges in a slab are pairwise
 disjoint"): consecutive objects are laid at `base + i·size`, so slot `i` ends
@@ -259,12 +130,7 @@ theorem slabSlots_pairwise_disjoint (base size n : Nat) :
     exact slabSlot_disjoint_of_lt base size a b hab
   · exact List.pairwise_lt_range
 
-/- ------------------------------------------------------------------------- -/
-/- W1-4e — lookup totality + coverage (§9.5 / §33.4).                          -/
-/- ------------------------------------------------------------------------- -/
-
-/-- The (0-based) class index a small request maps to under quantum spacing. -/
-def uniformClassOf (p : Params) (req : Nat) : Nat := (req - 1) / p.quantum
+/-! ## Finding the class of a request -/
 
 /-- For a divisor that divides `n`, dropping one byte drops the quotient: this is
 exactly what makes the top class `smallMax` cover `smallMax` and no request spill
@@ -294,8 +160,8 @@ theorem uniformClassOf_lt_length (p : Params) (hp : p.Valid) (req : Nat)
 /-- **`size_class_table_covers_all_small_requests` (§33.4), general form.** Every
 request `1 ≤ req ≤ smallMax` maps to an in-bounds class whose size is at least
 the request (sufficient) and is the smallest such class (minimal): the previous
-class is too small. The named `size_class_table_covers_all_small_requests` for the
-generated tuned table is in `CadaTable.Theorems.SizeClass`. -/
+class is too small. For the generated tuned table it is
+`size_class_table_covers_all_small_requests`, below. -/
 theorem buildTable_covers (p : Params) (hp : p.Valid) (req : Nat)
     (h1 : 1 ≤ req) (h2 : req ≤ p.smallMax) :
     ∃ row, (buildTable p)[uniformClassOf p req]? = some row ∧
@@ -325,23 +191,7 @@ theorem buildTable_covers (p : Params) (hp : p.Valid) (req : Nat)
     unfold uniformClassOf at hle
     omega
 
-/- ------------------------------------------------------------------------- -/
-/- W2-3b — over-alignment routing (`align_walk`), modeled and proved.         -/
-/- ------------------------------------------------------------------------- -/
-
-/-- Class `i` exists and is naturally aligned enough for `align` (the walk's
-per-index predicate). -/
-def alignSatAt (classes : List SizeClassRow) (align i : Nat) : Bool :=
-  match classes[i]? with
-  | some r => Nat.ble align r.align
-  | none => false
-
-/-- Mirror of the runtime `align_walk`: the first class index `≥ start` that is
-naturally aligned enough for `align`, or `none`. The over-alignment escape
-(§9.3/§25.5) advances to a sufficiently-aligned class — it never offset-adjusts an
-object inside a shared slab. -/
-def alignWalk (classes : List SizeClassRow) (start align : Nat) : Option Nat :=
-  (List.range classes.length).find? (fun i => Nat.ble start i && alignSatAt classes align i)
+/-! ## Requests that need more alignment -/
 
 /-- **Over-alignment sufficiency (W2-3b).** Whatever class `alignWalk` selects is
 at or after `start` and is naturally aligned enough for the request — so the
@@ -360,14 +210,6 @@ theorem alignWalk_sufficient {classes : List SizeClassRow} {start align ci : Nat
   · next r hr => exact ⟨r, hr, Nat.le_of_ble_eq_true hsat⟩
   · next => simp at hsat
 
-/-- The size→class mapping, modeled: granule-lookup then the over-alignment walk
-(mirrors the runtime `size_class_in`). -/
-def sizeClassOf (classes : List SizeClassRow) (sizeToClass : List Nat)
-    (quantum size align : Nat) : Option Nat :=
-  match sizeToClass[(size - 1) / quantum]? with
-  | some start => alignWalk classes start align
-  | none => none
-
 /-- End-to-end: the classified size class is naturally aligned enough for the
 request — the W2-3b guarantee on the full modeled lookup. -/
 theorem sizeClassOf_sufficient {classes : List SizeClassRow} {sizeToClass : List Nat}
@@ -379,13 +221,7 @@ theorem sizeClassOf_sufficient {classes : List SizeClassRow} {sizeToClass : List
   · next start _ => exact (alignWalk_sufficient h).2
   · next => simp at h
 
-/- ------------------------------------------------------------------------- -/
-/- W2-1 — `maxAlign` upper-bound machinery (the `max`-fold over the table).    -/
-/- ------------------------------------------------------------------------- -/
-
-/-- The maximum alignment over a class list. -/
-def maxAlignOf (classes : List SizeClassRow) : Nat :=
-  classes.foldl (fun acc r => max acc r.align) 0
+/-! ## The largest alignment -/
 
 theorem foldl_maxAlign_ge_init (l : List SizeClassRow) (init : Nat) :
     init ≤ l.foldl (fun acc r => max acc r.align) init := by
@@ -411,5 +247,164 @@ runtime `align > MAX_ALIGN` fast-reject being sound. -/
 theorem mem_align_le_maxAlignOf {classes : List SizeClassRow} {r : SizeClassRow}
     (hr : r ∈ classes) : r.align ≤ maxAlignOf classes :=
   mem_align_le_foldl classes 0 hr
+
+/-- A sound granule yields its covering class and row. -/
+theorem granuleOk_elim {g : Nat} (h : granuleOk g = true) :
+    ∃ ci row, sizeToClass[g]? = some ci ∧ sizeClasses[ci]? = some row ∧
+      (g + 1) * quantum ≤ row.size := by
+  unfold granuleOk at h
+  split at h
+  · next ci hc =>
+    split at h
+    · next row hr => exact ⟨ci, row, hc, hr, by simpa using h⟩
+    · next => simp at h
+  · next => simp at h
+
+/-- **`size_class_table_covers_all_small_requests` (§33.4).** Given the emitted lookup is
+sound (`coversAllB = true`, verified by the `lean` CI gate), every request size up to
+`small_max` maps through the lookup to a class whose size is at least the request. -/
+theorem size_class_table_covers_all_small_requests (hcov : coversAllB = true)
+    (req : Nat) (h1 : 1 ≤ req) (h2 : req ≤ smallMax) :
+    ∃ ci row, sizeToClass[(req - 1) / quantum]? = some ci ∧
+      sizeClasses[ci]? = some row ∧ req ≤ row.size := by
+  have hq : 0 < quantum := by decide
+  have hdvd : quantum ∣ smallMax := by decide
+  -- the granule index is in range
+  have hg : (req - 1) / quantum < smallMax / quantum := by
+    have hle : (req - 1) / quantum ≤ (smallMax - 1) / quantum :=
+      Nat.div_le_div_right (by omega)
+    have hpred := pred_div_lt_of_dvd hdvd (show 0 < smallMax by decide)
+    omega
+  -- the granule is sound
+  have hgok : granuleOk ((req - 1) / quantum) = true := by
+    rw [coversAllB, List.all_eq_true] at hcov
+    exact hcov _ (List.mem_range.mpr hg)
+  obtain ⟨ci, row, hlut, hrow, hsize⟩ := granuleOk_elim hgok
+  refine ⟨ci, row, hlut, hrow, ?_⟩
+  -- req ≤ (g+1)·quantum ≤ row.size
+  have hdm := Nat.div_add_mod (req - 1) quantum
+  have hlt := Nat.mod_lt (req - 1) hq
+  have hexp : ((req - 1) / quantum + 1) * quantum
+      = quantum * ((req - 1) / quantum) + quantum := by
+    rw [Nat.add_one_mul, Nat.mul_comm]
+  omega
+
+/-! ## The generated table -/
+
+/-- From a minimal granule plus the chosen class's predecessor, the predecessor is
+strictly below the granule's smallest request. -/
+theorem granuleMinimalB_elim {g p : Nat} {prev : SizeClassRow} (ci : Nat)
+    (h : granuleMinimalB g = true)
+    (hlut : sizeToClass[g]? = some ci) (hci : ci = p + 1)
+    (hprev : sizeClasses[p]? = some prev) :
+    prev.size < g * quantum + 1 := by
+  unfold granuleMinimalB at h
+  simp only [hlut, hci, hprev, decide_eq_true_eq] at h
+  exact h
+
+/-- **§9.5 lookup minimality**, lifted from the evaluated `minimalLookupB` gate: the class the
+emitted lookup selects for `req` has no smaller class that also fits — its immediate
+predecessor is strictly below `req`. With `size_class_table_covers_all_small_requests`
+(coverage) this pins the lookup to the unique smallest fitting class. -/
+theorem size_class_lookup_minimal (hmin : minimalLookupB = true)
+    (req : Nat) (h1 : 1 ≤ req) (h2 : req ≤ smallMax)
+    {ci p : Nat} {prev : SizeClassRow}
+    (hlut : sizeToClass[(req - 1) / quantum]? = some ci)
+    (hci : ci = p + 1) (hprev : sizeClasses[p]? = some prev) :
+    prev.size < req := by
+  have hq : 0 < quantum := by decide
+  have hdvd : quantum ∣ smallMax := by decide
+  have hg : (req - 1) / quantum < smallMax / quantum := by
+    have hle : (req - 1) / quantum ≤ (smallMax - 1) / quantum :=
+      Nat.div_le_div_right (by omega)
+    have hpred := pred_div_lt_of_dvd hdvd (show 0 < smallMax by decide)
+    omega
+  have hgmin : granuleMinimalB ((req - 1) / quantum) = true := by
+    rw [minimalLookupB, List.all_eq_true] at hmin
+    exact hmin _ (List.mem_range.mpr hg)
+  have hlt := granuleMinimalB_elim ci hgmin hlut hci hprev
+  have hle2 : (req - 1) / quantum * quantum + 1 ≤ req := by
+    have := Nat.div_mul_le_self (req - 1) quantum
+    omega
+  omega
+
+/-- **`MAX_ALIGN` soundness**, lifted from the evaluated `maxAlignOkB` gate: `maxAlign` is an
+upper bound on every class's alignment, so the runtime `align > MAX_ALIGN` fast-reject can
+never discard a request some class could actually serve. -/
+theorem maxAlign_is_upper_bound (h : maxAlignOkB = true)
+    {i : Nat} {r : SizeClassRow} (hr : sizeClasses[i]? = some r) :
+    r.align ≤ maxAlign := by
+  have hmem : r ∈ sizeClasses := List.mem_of_getElem? hr
+  have heq : maxAlign = maxAlignOf sizeClasses := eq_of_beq h
+  rw [heq]
+  exact mem_align_le_maxAlignOf hmem
+
+/-- **`huge_threshold` well-formedness**, lifted from the `hugeThresholdOkB` gate: the
+medium/large boundary lies strictly above the small path and is a whole number of pages. -/
+theorem huge_threshold_wellformed (h : hugeThresholdOkB = true) :
+    smallMax < hugeThreshold ∧ hugeThreshold % pageSize = 0 := by
+  unfold hugeThresholdOkB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h
+
+/-! ## Spacing in the generated table -/
+
+/-- Weaken the relation of an `Adjacent` chain pointwise. -/
+theorem Adjacent.imp {α : Type _} {R S : α → α → Prop} (h : ∀ x y, R x y → S x y) :
+    ∀ {l : List α}, Adjacent R l → Adjacent S l := by
+  intro l
+  induction l with
+  | nil => exact fun _ => trivial
+  | cons a rest ih =>
+    cases rest with
+    | nil => exact fun _ => trivial
+    | cons b rest' => exact fun hp => ⟨h a b hp.1, ih hp.2⟩
+
+theorem spacingStepB_iff {a b : SizeClassRow} : spacingStepB a b = true ↔ spacingStep a b := by
+  unfold spacingStepB spacingStep
+  by_cases h1 : b.size ≤ 48
+  · simp [h1]
+  · by_cases h2 : b.size ≤ 128
+    · simp [h1, h2]
+    · by_cases h3 : b.size ≤ 1024
+      · simp [h1, h2, h3]
+      · simp [h1, h2, h3]
+
+/-- The Bool table predicate `spacingOk` is exactly the adjacent-pair chain of `spacingStep`. -/
+theorem spacingOk_iff_adjacent (rows : List SizeClassRow) :
+    spacingOk rows = true ↔ Adjacent spacingStep rows := by
+  induction rows with
+  | nil => simp [spacingOk, Adjacent]
+  | cons a rest ih =>
+    cases rest with
+    | nil => simp [spacingOk, Adjacent]
+    | cons b rest' =>
+      rw [spacingOk, Bool.and_eq_true, ih, spacingStepB_iff]; exact Iff.rfl
+
+/-- A bounded §9.4 ratio implies the global geometric bound: no class exceeds **twice** the
+previous, so size-class rounding wastes < 50% (the headline §9.4 fragmentation guarantee). -/
+theorem spacingStep_le_two {a b : SizeClassRow} (h : spacingStep a b) : b.size ≤ 2 * a.size := by
+  unfold spacingStep at h
+  by_cases h1 : b.size ≤ 48
+  · rw [ite_eq_left h1] at h; omega
+  · rw [ite_eq_right h1] at h
+    by_cases h2 : b.size ≤ 128
+    · rw [ite_eq_left h2] at h; omega
+    · rw [ite_eq_right h2] at h
+      by_cases h3 : b.size ≤ 1024
+      · rw [ite_eq_left h3] at h; omega
+      · rw [ite_eq_right h3] at h; omega
+
+/-- **§9.4 holds for the emitted tuned table.** Given the generator-checked spacing gate
+(`spacingOkB`, evaluated by `lake exe check`), every adjacent pair of *shipped* classes
+satisfies its per-range geometric ratio — the §9.4 policy, re-verified in Lean on the real
+72-class table rather than only on the parameterized uniform builder. -/
+theorem generated_table_spacing (hsp : spacingOkB = true) :
+    Adjacent spacingStep sizeClasses := (spacingOk_iff_adjacent _).mp hsp
+
+/-- Corollary: on the shipped table no class is more than twice its predecessor. -/
+theorem generated_table_spacing_le_two (hsp : spacingOkB = true) :
+    Adjacent (fun a b => b.size ≤ 2 * a.size) sizeClasses :=
+  (generated_table_spacing hsp).imp (fun _ _ => spacingStep_le_two)
 
 end CadaTable

@@ -6,8 +6,7 @@
 - No `sorry`, `admit`, `axiom` or `native_decide`. `Cada` builds with warnings
   as errors, and its audit allows only `propext`, `Classical.choice` and
   `Quot.sound`.
-- `Cada` imports only `Init` and `Std`. Specifications never import proofs, and nothing
-  but `Theorems` imports `Theorems`. Files are laid out in units; see decision D12.
+- `Cada` imports only `Init` and `Std`.
 - Every declaration in `Cada` has a docstring. `autoImplicit` is off.
 - A promised statement is restated in `lean/CadaAudit/Surface.lean` in terms a
   reader can check without the library's lemmas. Change it only in a pull request
@@ -17,6 +16,28 @@
   `lowerCamelCase` for definitions, `UpperCamelCase` for types. Hypotheses start
   with `h`.
 - No hard tabs or trailing whitespace; files end with a newline.
+
+## Where a declaration goes
+
+`lean/Cada` and `lean/CadaTable` are laid out in units: one directory for each thing that is
+specified (decision D12). Choose the file by what the declaration is:
+
+| File | Holds | May import |
+|------|-------|------------|
+| `Spec.lean` | types, definitions and predicates that theorems are about | `Spec` |
+| `Impl.lean` | code that runs, and only the theorems it needs | `Spec`, `Impl`, `Refinement` |
+| `Refinement.lean` | the proof that `Impl` does what `Spec` says, its lemmas, and what other units' code needs to know | `Spec`, `Impl`, `Refinement` |
+| `Theorems.lean` | everything else that is proved | anything |
+
+- Leave out a file that would be empty. If a declaration fits none of the four, stop and
+  report it.
+- A proof about two units is a unit of its own, with `Spec` and `Theorems`.
+- A file past about 2,000 lines becomes a directory of the same name. The plain file beside
+  it then only imports the parts.
+- A definition in `Refinement` or `Theorems` is `noncomputable`.
+- Moving a declaration does not change its name.
+
+`lean/CadaAudit/Audit.lean` and `lean/CadaAudit/Compiled.lean` fail on a breach.
 
 ## Running cores
 
@@ -39,7 +60,7 @@ See
 
 ## Generated table
 
-`lean/CadaTable/Generated/SizeClasses.lean` is generated from
+`lean/CadaTable/SizeClass/Impl/Table.lean` is generated from
 `tools/size-class-gen/size-classes.json`. Never edit it by hand: edit the JSON and
 run `cargo xtask gen`. CI fails on any difference.
 
