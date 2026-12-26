@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.HeapWords
+import Cada.Heap.Impl.Links
+import Cada.Heap.Impl.Words
+import Cada.Heap.Spec
 
 /-!
 # Region heap: the lists of slabs
@@ -15,8 +17,10 @@ open Cada.Core.BlockTree
 
 /-- The page after each page in its list. -/
 noncomputable def nextOf (m : Mem) (e g : Nat) : Nat := (recOf m e g 4).toNat
+
 /-- The page before each page in its list. -/
 noncomputable def prevOf (m : Mem) (e g : Nat) : Nat := (recOf m e g 3).toNat
+
 /-- The first page of each class's list. -/
 noncomputable def headOf (m : Mem) (e c : Nat) : Nat := (rowOf m e c 4).toNat
 

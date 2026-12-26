@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Spec.Heap
+import Cada.Heap.Spec
 
 /-!
 Runs the region heap's specification on pseudo-random requests and prints what it

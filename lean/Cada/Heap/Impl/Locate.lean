@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.HeapState
+import Cada.Heap.Impl.State
 
 /-!
 # Region heap: finding a live block

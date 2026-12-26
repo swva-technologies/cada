@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.HeapSlab
+import Cada.Heap.Impl.Find
+import Cada.Heap.Impl.Mark
 
 /-!
 # Region heap: taking a slot

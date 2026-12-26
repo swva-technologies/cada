@@ -125,6 +125,4 @@ Two points are particular to Cada:
 - **What a core's words mean is defined in `Impl`** when the code needs it. `Pool.Wf` is an
   example: the compiled type `Pool` carries a proof of it.
 
-The region heap and the size-class table have not moved yet. The modules of
-`Cada` that remain are listed in `lean/CadaAudit/Layout.lean`, and the list only gets
-shorter.
+The size-class table, `CadaTable`, has not moved yet.

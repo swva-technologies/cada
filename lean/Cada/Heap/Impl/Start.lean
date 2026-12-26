@@ -1,12 +1,12 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.HeapFree
+import Cada.Heap.Impl.Find
 
 /-!
 # Region heap: an empty heap
 
 The caller starts a block tree, writes the order of each class's slab and its budget
 in the class's words, and calls `start`. This module checks that configuration and
-sets up a heap with no slab. `HeapReserve` then takes the slabs that are in reserve.
+sets up a heap with no slab. `Impl.Reserve` then takes the slabs that are in reserve.
 -/
 
 namespace Cada.Core.Heap

@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import Cada.Core.HeapMark
+import Cada.Heap.Impl.Facts
+import Cada.Heap.Impl.Mark
 
 /-!
 # Region heap: making a slab
@@ -50,17 +51,6 @@ theorem Only.spec {m m' : Mem} {e : Nat} {b : Block} (h : Space m e) (hb : b ∈
   rcases hap with hap | hap
   · have := bitsOf_mono m e hap; omega
   · have := bitsOf_mono m e hap; omega
-
-theorem live_disjoint {s : Cada.BlockTree.State} (hs : s.Invariant) {a b : Block}
-    (ha : a ∈ s.live) (hb : b ∈ s.live) (hn : a ≠ b) : a.Disjoint b := by
-  have hp := Cada.BlockTree.live_pairwise hs
-  obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp ha
-  obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp hb
-  rw [List.pairwise_iff_getElem] at hp
-  rcases Nat.lt_trichotomy j k with h' | h' | h'
-  · exact hp j k hj hk h'
-  · subst h'; exact absurd rfl hn
-  · exact (hp k j hk hj h').symm
 
 /-! ## A page's words -/
 

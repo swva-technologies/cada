@@ -14,9 +14,9 @@ environment and never from source text:
   `axiom` and `native_decide`.
 * **Imports.** Everything a `Cada` module reaches is `Init`, `Std` or
   `Cada`.
-* **Layout.** Every module is a file of a unit, as `Layout.lean` describes, or is on its
-  list of modules that have not moved. `Spec` imports only `Spec`, so a specification
-  cannot be written in terms of what is proved about it, or of the code that runs.
+* **Layout.** Every module is a file of a unit, as `Layout.lean` describes. `Spec` imports
+  only `Spec`, so a specification cannot be written in terms of what is proved about it, or
+  of the code that runs.
   `Impl` and `Refinement` import anything but `Theorems`: the region heap is built on
   the block tree and rests on the proof of it. A file with parts only imports them.
 * **Coverage.** Every file under `lean/Cada/` is a module this audit
@@ -79,21 +79,15 @@ run_cmd do
     mineDecls := mineDecls ++ env.header.moduleData[i]!.constNames
     if name == `Cada then continue
     let imports := (env.header.moduleData[i]!.imports.map (·.module)).filter (·.getRoot == `Cada)
-    if let some role := moduleRole? name then
-      for imp in imports do
-        unless (moduleRole? imp).any role.mayImport do
-          violations := violations.push s!"{name} may not import {imp}"
-      if names.any fun n => n != name && name.isPrefixOf n then
-        unless env.header.moduleData[i]!.constNames.isEmpty && imports.all name.isPrefixOf do
-          violations := violations.push s!"{name} has parts, so it may only import them"
-    else if let some role := unmovedRole? name then
-      for imp in imports do
-        let some r := moduleRole? imp <|> unmovedRole? imp
-          | violations := violations.push s!"{name} imports {imp}, outside the layout"
-            continue
-        if role = .spec && r ≠ .spec then
-          violations := violations.push s!"{name} may not import {imp}"
-    else violations := violations.push s!"{name} is outside the layout"
+    let some role := moduleRole? name
+      | violations := violations.push s!"{name} is outside the layout"
+        continue
+    for imp in imports do
+      unless (moduleRole? imp).any role.mayImport do
+        violations := violations.push s!"{name} may not import {imp}"
+    if names.any fun n => n != name && name.isPrefixOf n then
+      unless env.header.moduleData[i]!.constNames.isEmpty && imports.all name.isPrefixOf do
+        violations := violations.push s!"{name} has parts, so it may only import them"
   -- One traversal shared by all declarations decides. Only if it meets a forbidden
   -- axiom is Lean asked about each declaration, to name the culprits.
   let found := axiomsReached env mineDecls
@@ -114,9 +108,6 @@ run_cmd do
           violations := violations.push s!"{decl} depends on {ax}"
   if audited = 0 then
     violations := violations.push "no Cada declarations found: the audit read nothing"
-  for name in unmoved do
-    unless names.contains name do
-      violations := violations.push s!"{name} is gone: take it off the list of unmoved modules"
   let src : System.FilePath := "lean"
   let files := (← System.FilePath.walkDir (src / "Cada")).filter (·.extension == some "lean")
   if files.isEmpty then

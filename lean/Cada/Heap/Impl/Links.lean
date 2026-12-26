@@ -1,4 +1,6 @@
 -- SPDX-License-Identifier: MIT
+import Cada.Heap.Spec
+
 /-!
 # Region heap: doubly linked lists
 
