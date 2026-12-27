@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! The bare-metal form: entry, console, exit and instruction counting.
 //!
-//! It runs alone at EL1 with the MMU off, on a machine with semihosting. Its
-//! counts are exact when QEMU runs with `-icount`.
+//! It runs alone with the MMU off, on a machine with semihosting. It starts at EL1 on
+//! QEMU's `virt` board and at EL2 on a Raspberry Pi 5, and stays there. Its counts are
+//! exact when QEMU runs with `-icount`.
 
 #![allow(unsafe_code)]
 
@@ -629,6 +630,8 @@ impl fmt::Display for Tenths {
 fn retired() -> u64 {
     /// The architectural event "instruction architecturally executed".
     const INST_RETIRED: u64 = 8;
+    /// Count at EL2 as well, which a counter leaves out by default.
+    const AT_EL2: u64 = 1 << 27;
     let count;
     // SAFETY: the program owns the performance monitor, and these registers
     // affect no memory. Setting them again to the same values keeps the count.
@@ -639,7 +642,7 @@ fn retired() -> u64 {
             "msr pmcr_el0, {one}",
             "isb",
             "mrs {count}, pmevcntr0_el0",
-            event = in(reg) INST_RETIRED,
+            event = in(reg) INST_RETIRED | AT_EL2,
             one = in(reg) 1_u64,
             count = lateout(reg) count,
             options(nomem, nostack, preserves_flags),

@@ -10,7 +10,7 @@
   <a href="https://github.com/swva-technologies/cada/actions/workflows/ci.yml">
     <img alt="CI" src="https://img.shields.io/github/actions/workflow/status/swva-technologies/cada/ci.yml?branch=main&label=CI" />
   </a>
-  <img alt="Version" src="https://img.shields.io/badge/version-v0.19.0-blue" />
+  <img alt="Version" src="https://img.shields.io/badge/version-v0.19.1-blue" />
   <img alt="Lean" src="https://img.shields.io/badge/Lean-4.37.1-10b981" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-informational" />
 </p>
@@ -29,7 +29,7 @@ seLe4n microkernel. The cores do not depend on seLe4n.
 
 | Attribute | Value |
 |-----------|-------|
-| Version | `0.19.0` |
+| Version | `0.19.1` |
 | Specifications | written, and every promised theorem proved |
 | Running cores | all three: written, proved to match their specifications, and linked into Rust |
 | Trusted | Lean's kernel and three standard axioms: `propext`, `Classical.choice`, `Quot.sound`. For running code, also Lean's compiler, the C and Rust compilers, a one-line load and a one-line store |
@@ -67,6 +67,20 @@ cargo xtask ci        # everything CI runs
 cargo xtask lean      # only the proofs and their audits
 cargo xtask image     # only the run on an emulated Cortex-A76; needs qemu-system-aarch64
 ```
+
+The program that `cargo xtask image` builds also runs on the emulated Raspberry Pi 5 of
+[`rpi5_machine`](https://github.com/swva-technologies/rpi5_machine). With `QEMU` naming the
+emulator built there:
+
+```sh
+"$QEMU" -M raspi5b -icount shift=0 -nographic -serial null -monitor none \
+  -semihosting-config enable=on,target=native \
+  -device loader,file=target/aarch64-unknown-none-softfloat/release/cada-image,cpu-num=0
+```
+
+`-device loader` and not `-kernel`, because the program is linked for the memory of QEMU's
+`virt` board, above where a Pi's firmware loads a kernel. An emulator counts instructions;
+it says nothing about time on a real Pi 5.
 
 ## License
 
