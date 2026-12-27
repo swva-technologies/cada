@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Proved allocator cores for Odo
 
-**Status (2026-12-26, v0.19.0):** specifications written and every statement below
+**Status (2026-12-27, v0.19.1):** specifications written and every statement below
 proved. All three cores run: each is proved to match its specification and linked into
 Rust. Odo can pin them. Seventeen calls, a choice of generations and a name for each pool beyond
 the first brief are done too, for what Odo's plan needs. The Linux allocator that this repository used to hold was
