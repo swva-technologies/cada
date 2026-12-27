@@ -10,7 +10,7 @@ Cada holds the proved memory allocator cores for Odo, a virtual machine monitor
 for the seLe4n microkernel: a block tree, a slot pool and a region heap. They are
 specified and proved in Lean 4, compiled to C and linked into Rust.
 Cada supplies the mechanism; Odo supplies the policy and every kernel call.
-Lean 4.37.1, workspace version `0.18.0`.
+Lean 4.37.1, workspace version `0.19.0`.
 
 The project was called TopoMalloc until 0.6.0. Its general-purpose
 Linux allocator was retired in 0.5.0. Commit `bd318a8` is the last with its code. Do
@@ -40,7 +40,7 @@ Lean, because it compiles the cores. The run in `image` is skipped with a notice
 - **`lean/Cada` imports only Lean core and `Std`,** never `CadaTable` or seLe4n.
   Specifications never import proofs, and only `Theorems` files import `Theorems` files.
   `lean/CadaAudit/Audit.lean` enforces all of it.
-- **`lean/Cada` is laid out in units** (decision D12): one directory for each thing that
+- **The Lean files are laid out in units** (decision D12): one directory for each thing that
   is specified, holding `Spec`, `Impl`, `Refinement` and `Theorems` and nothing else. If a
   declaration fits none of them, stop and report it. The audits enforce the layout.
 - **A promised statement changes only in `lean/CadaAudit/Surface.lean`,** in a pull
@@ -60,7 +60,7 @@ Lean, because it compiles the cores. The run in `image` is skipped with a notice
   `lean/CadaAudit/Compiled.lean` reads its compiled form. Never relax either.
 - **No speed claim without a measurement.**
 - **Never hand-edit the generated table,**
-  `lean/CadaTable/Generated/SizeClasses.lean`. Edit
+  `lean/CadaTable/SizeClass/Impl/Table.lean`. Edit
   `tools/size-class-gen/size-classes.json` and run `cargo xtask gen`.
 - **Every source file starts with an `SPDX-License-Identifier: MIT` header.**
 

@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 import Lean
 import Cada
+import CadaTable
 import CadaAudit.Layout
 
 /-!
@@ -24,7 +25,7 @@ exported, and a core function that calls one is refused.
 
 A specification may be compiled, because the vectors and the examples run it. No core can
 call it: it is not in an `Impl` module. Nothing written in a `Refinement` or `Theorems`
-module may be compiled at all.
+module of `Cada` or `CadaTable` may be compiled at all.
 -/
 
 namespace CadaAudit

@@ -2,9 +2,9 @@
 import Lean
 
 /-!
-# Where a declaration of `Cada` lives
+# Where a declaration lives
 
-A *unit* is one directory for each thing that is specified. It holds up to four files:
+In `Cada` and in `CadaTable`, a *unit* is one directory for each thing that is specified. It holds up to four files:
 
 * `Spec`: types, definitions and the predicates that theorems are about.
 * `Impl`: the code that runs, and the proofs and memory layouts that it carries.
@@ -39,12 +39,15 @@ def roleOf? : Name → Option Role
   | `Theorems => some .theorems
   | _ => none
 
-/-- The role of `Cada.<unit>.<role>` or `Cada.<unit>.<role>.<part>`. A unit may be inside
+/-- The libraries that are laid out in units. -/
+def laidOut : List Name := [`Cada, `CadaTable]
+
+/-- The role of `<library>.<unit>.<role>` or `<library>.<unit>.<role>.<part>`. A unit may be inside
 another, as `Pool.Ticket` is. `none` for a module outside the layout. -/
 def moduleRole? (n : Name) : Option Role :=
   match n.components.span (roleOf? · |>.isNone) with
-  | (`Cada :: _ :: _, r :: part) =>
-    if part.length ≤ 1 && part.all (roleOf? · |>.isNone) then roleOf? r else none
+  | (library :: _ :: _, r :: part) =>
+    if laidOut.contains library && part.length ≤ 1 && part.all (roleOf? · |>.isNone) then roleOf? r else none
   | _ => none
 
 /-- Which roles a file may import. Nothing but `Theorems` imports `Theorems`, so no
@@ -54,7 +57,7 @@ def Role.mayImport : Role → Role → Bool
   | .theorems, _ => true
   | _, r => r ≠ .theorems
 
-/-- Whether a module may hold code that runs. -/
-def holdsCode (n : Name) : Bool := moduleRole? n = some .impl
+/-- Whether a module may hold the code of a core. -/
+def holdsCode (n : Name) : Bool := n.getRoot == `Cada && moduleRole? n = some .impl
 
 end CadaAudit

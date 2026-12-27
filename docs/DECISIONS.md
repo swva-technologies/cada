@@ -125,4 +125,5 @@ Two points are particular to Cada:
 - **What a core's words mean is defined in `Impl`** when the code needs it. `Pool.Wf` is an
   example: the compiled type `Pool` carries a proof of it.
 
-The size-class table, `CadaTable`, has not moved yet.
+`CadaTable`, the size-class table, has the same layout. Its generated table is
+`CadaTable/SizeClass/Impl/Table.lean`, and the checks that `lake exe check` runs are beside it.
