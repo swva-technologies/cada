@@ -995,8 +995,9 @@ end Cada.Core.BlockTree
 /-!
 # The cheapest block: the core does what its specification says
 
-`cheapest_eq` and `stepAt_eq` say that the two calls answer what `Cada.BlockTree.cheapest` and
-`Cada.BlockTree.stepAt` do, on every argument, and leave the tree as it was.
+`cheapest_eq`, `stepAt_eq` and `planCheapest_eq` say that the three calls answer what
+`Cada.BlockTree.cheapest`, `stepAt` and `planCheapest` do, on every argument, and leave the
+tree as it was.
 -/
 
 namespace Cada.Core.BlockTree
@@ -1206,5 +1207,21 @@ theorem stepAt_eq (p : BlockTree) (off ord : UInt64) : (stepAt p off ord).state 
     refine none_of fun step he => ?_
     obtain ⟨-, -, s, hs', i3⟩ := inside ⟨step, he⟩
     exact hf.2.2 (Nat.le_of_not_lt hr') s (by simp) hs' (holds_off s i3)
+
+/-- `planCheapest` answers with the step that the specification does, or refuses as it does. -/
+theorem planCheapest_eq (p : BlockTree) (o : UInt64) : (planCheapest p o).state = p.state ∧
+    Cada.BlockTree.planCheapest p.state o.toNat = (planCheapest p o).stepReply := by
+  obtain ⟨h1, h2⟩ := cheapest_eq p o
+  unfold planCheapest Cada.BlockTree.planCheapest
+  rw [h2]
+  simp only [Mem.get_eq, UInt64.reduceToNat]
+  unfold BlockTree.cheapestReply
+  by_cases h0 : (cheapest p o).mem.read 0 = 0
+  · obtain ⟨h3, h4⟩ := stepAt_eq (cheapest p o) ((cheapest p o).mem.read 2) ((cheapest p o).mem.read 3)
+    rw [ite_eq_left h0, ite_eq_left (by rw [h0]; rfl)]
+    exact ⟨h3.trans h1, by rw [← h1]; exact h4⟩
+  · have h0' : ¬ ((cheapest p o).mem.read 0).toNat = 0 := fun e => h0 (UInt64.toNat_inj.mp e)
+    rw [ite_eq_right h0, ite_eq_right h0']
+    exact ⟨h1, by rw [BlockTree.stepReply, ite_eq_right h0']⟩
 
 end Cada.Core.BlockTree

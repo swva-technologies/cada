@@ -10,7 +10,7 @@ use crate::vectors::{Failure, Vectors};
 const VECTORS: &str = include_str!(concat!(env!("OUT_DIR"), "/tree.vectors"));
 
 /// The fewest calls the vectors may hold: fewer means they were cut short.
-const FEWEST: usize = 6000;
+const FEWEST: usize = 9000;
 
 /// The most roots in a run.
 const ROOTS: usize = 8;
@@ -18,8 +18,8 @@ const ROOTS: usize = 8;
 /// The most blocks a run places at start.
 const PLACED: usize = 24;
 
-/// The most leaves in a list to rebuild a tree from.
-const LEAVES: usize = 512;
+/// The most blocks in a list to rebuild a tree from.
+const LEAVES: usize = 1024;
 
 /// Words that hold the largest tree in the vectors.
 pub(crate) const WORDS: usize = 10_000;
@@ -67,6 +67,12 @@ pub(crate) trait Subject {
     fn cheapest(&mut self, order: u32) -> Result<(Extent, u64), u64>;
     /// The next step towards this block.
     fn plan_at(&mut self, block: Extent) -> Result<Step, u64>;
+    /// The next step towards the block that takes the fewest merges.
+    fn plan_cheapest(&mut self, order: u32) -> Result<Step, u64>;
+    /// A number of splits that is enough to take this many blocks of each order.
+    fn most_splits(&self, wanted: &[u64; 64]) -> u64;
+    /// The number of this block, if a tree over the roots can have it.
+    fn number(&self, block: Extent) -> Option<u64>;
 }
 
 /// The name of the trees.
@@ -144,6 +150,18 @@ impl Subject for BlockTree<'_, Replayed> {
 
     fn plan_at(&mut self, block: Extent) -> Result<Step, u64> {
         BlockTree::plan_at(self, block).map_err(|_| NOT_FREE)
+    }
+
+    fn plan_cheapest(&mut self, order: u32) -> Result<Step, u64> {
+        BlockTree::plan_cheapest(self, order).map_err(status)
+    }
+
+    fn most_splits(&self, wanted: &[u64; 64]) -> u64 {
+        BlockTree::most_splits(self, wanted)
+    }
+
+    fn number(&self, block: Extent) -> Option<u64> {
+        BlockTree::number(self, block).map(|number| number as u64)
     }
 }
 
@@ -223,6 +241,18 @@ impl Subject for Plain<'_> {
     fn plan_at(&mut self, block: Extent) -> Result<Step, u64> {
         self.0.plan_at(block).ok_or(NOT_FREE)
     }
+
+    fn plan_cheapest(&mut self, order: u32) -> Result<Step, u64> {
+        self.0.plan_cheapest(order).ok_or(self.refusal(order))
+    }
+
+    fn most_splits(&self, wanted: &[u64; 64]) -> u64 {
+        self.0.most_splits(wanted)
+    }
+
+    fn number(&self, block: Extent) -> Option<u64> {
+        self.0.number(block)
+    }
 }
 
 /// A way to make a tree.
@@ -245,6 +275,22 @@ pub(crate) trait Maker {
         roots: &[Extent],
         leaves: &[Leaf],
     ) -> Result<Self::Tree<'a>, u64>;
+    /// Starts one in `memory` that has these blocks, divided ones too.
+    fn rebuild_all<'a>(
+        memory: &'a mut [u64],
+        smallest: u32,
+        roots: &[Extent],
+        blocks: &[Leaf],
+    ) -> Result<Self::Tree<'a>, u64>;
+}
+
+/// The status of a tree that was not made again.
+fn unfit(why: RebuildError) -> u64 {
+    match why {
+        RebuildError::Misfit => NOT_FREE,
+        RebuildError::Gap => GAP,
+        RebuildError::Start(_) => u64::MAX,
+    }
 }
 
 /// The core compiled from Lean.
@@ -286,11 +332,35 @@ impl Maker for Linked {
         let tree = BlockTree::from_blocks(memory, smallest, roots, leaves, |i, block| {
             right &= held.next() == Some((i, &Leaf::held(block.extent())));
         })
-        .map_err(|why| match why {
-            RebuildError::Misfit => NOT_FREE,
-            RebuildError::Gap => GAP,
-            RebuildError::Start(_) => u64::MAX,
-        })?;
+        .map_err(unfit)?;
+        if right && held.next().is_none() {
+            Ok(tree)
+        } else {
+            Err(u64::MAX)
+        }
+    }
+
+    fn rebuild_all<'a>(
+        memory: &'a mut [u64],
+        smallest: u32,
+        roots: &[Extent],
+        blocks: &[Leaf],
+    ) -> Result<Self::Tree<'a>, u64> {
+        // The blocks given must be those that are held and not divided, in the order of the
+        // list. In a list that is accepted, a divided block has its lower half beside it.
+        let divided = |b: Extent| {
+            let mut others = blocks.iter().map(Leaf::extent);
+            others.any(|o| o.offset == b.offset && o.order < b.order)
+        };
+        let mut held = blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.is_held() && !divided(b.extent()));
+        let mut right = true;
+        let tree = BlockTree::from_all_blocks(memory, smallest, roots, blocks, |i, block| {
+            right &= held.next() == Some((i, &Leaf::held(block.extent())));
+        })
+        .map_err(unfit)?;
         if right && held.next().is_none() {
             Ok(tree)
         } else {
@@ -322,6 +392,18 @@ impl Maker for Written {
         leaves: &[Leaf],
     ) -> Result<Self::Tree<'a>, u64> {
         match Direct::rebuild(memory, smallest, roots, leaves) {
+            Ok(tree) => Ok(Plain(tree, smallest)),
+            Err(all_fit) => Err(if all_fit { GAP } else { NOT_FREE }),
+        }
+    }
+
+    fn rebuild_all<'a>(
+        memory: &'a mut [u64],
+        smallest: u32,
+        roots: &[Extent],
+        blocks: &[Leaf],
+    ) -> Result<Self::Tree<'a>, u64> {
+        match Direct::rebuild_all(memory, smallest, roots, blocks) {
             Ok(tree) => Ok(Plain(tree, smallest)),
             Err(all_fit) => Err(if all_fit { GAP } else { NOT_FREE }),
         }
@@ -363,10 +445,15 @@ pub(crate) fn replay<M: Maker>(memory: &mut [u64]) -> Result<usize, Failure> {
         calls(started, &mut vectors)?;
         drop(tree);
         for _ in 0..vectors.next()? {
+            let all = vectors.next()? != 0;
             let mut leaves = [Leaf::free(NOWHERE); LEAVES];
             let leaves = self::leaves(&mut vectors, &mut leaves)?;
             memory.fill(0x5555_5555_5555_5555);
-            let tree = M::rebuild(memory, smallest, roots, leaves);
+            let tree = if all {
+                M::rebuild_all(memory, smallest, roots, leaves)
+            } else {
+                M::rebuild(memory, smallest, roots, leaves)
+            };
             let status = vectors.next()?;
             vectors.check(tree.as_ref().map_or_else(|&why| why, |_| DONE) == status)?;
             if let Ok(mut tree) = tree {
@@ -386,7 +473,7 @@ fn calls<S: Subject>(tree: &mut S, vectors: &mut Vectors) -> Result<(), Failure>
     Ok(())
 }
 
-/// Reads a list of leaves into `space`.
+/// Reads a list of blocks into `space`.
 fn leaves<'a>(vectors: &mut Vectors, space: &'a mut [Leaf]) -> Result<&'a [Leaf], Failure> {
     let count = vectors.small()? as usize;
     let leaves = space.get_mut(..count).ok_or(vectors.malformed())?;
@@ -469,6 +556,18 @@ fn agrees<S: Subject>(tree: &mut S, vectors: &mut Vectors) -> Result<bool, Failu
         9 => {
             let block = extent(vectors)?;
             tree.plan_at(block) == answer(vectors, planned)?
+        }
+        10 => {
+            let order = vectors.small()?;
+            tree.plan_cheapest(order) == answer(vectors, planned)?
+        }
+        11 => {
+            let wanted = wanted(vectors)?;
+            tree.most_splits(&wanted) == vectors.next()?
+        }
+        12 => {
+            let block = extent(vectors)?;
+            tree.number(block) == answer(vectors, Vectors::next)?.ok()
         }
         _ => return Err(vectors.malformed()),
     })
@@ -569,6 +668,27 @@ mod tests {
             }
         }
 
+        fn plan_cheapest(&mut self, order: u32) -> Result<Step, u64> {
+            match Subject::plan_cheapest(&mut self.0, order) {
+                // As if it looked for the first region.
+                Ok(Step::Merge(_)) if CALL == 16 => Subject::plan(&mut self.0, order),
+                answer => answer,
+            }
+        }
+
+        fn most_splits(&self, wanted: &[u64; 64]) -> u64 {
+            let enough = Subject::most_splits(&self.0, wanted);
+            match Subject::splits(&self.0, wanted) {
+                // As if it knew only what can still be divided.
+                Err(_) if CALL == 17 => self.0.most_divided() - self.0.divided(),
+                _ => enough,
+            }
+        }
+
+        fn number(&self, block: Extent) -> Option<u64> {
+            Subject::number(&self.0, block).map(|n| n + u64::from(CALL == 18))
+        }
+
         fn splits(&self, wanted: &[u64; 64]) -> Result<u64, u64> {
             Subject::splits(&self.0, wanted).map(|n| n + u64::from(CALL == 7 && n > 0))
         }
@@ -622,6 +742,31 @@ mod tests {
                 .map(Wrong)
                 .map_err(|why| if CALL == 11 { NOT_FREE } else { why })
         }
+
+        fn rebuild_all<'a>(
+            memory: &'a mut [u64],
+            smallest: u32,
+            roots: &[Extent],
+            blocks: &[Leaf],
+        ) -> Result<Self::Tree<'a>, u64> {
+            let mut leaves = Vec::new();
+            for b in blocks {
+                let (offset, order) = (b.extent().offset, b.extent().order);
+                let inside = |o: &Leaf| {
+                    o.extent().order < order && o.extent().offset >> order << order == offset
+                };
+                if CALL != 19 || !blocks.iter().any(inside) {
+                    leaves.push(*b);
+                }
+            }
+            if CALL == 19 {
+                // As if it looked at the leaves alone.
+                return Linked::rebuild(memory, smallest, roots, &leaves).map(Wrong);
+            }
+            Linked::rebuild_all(memory, smallest, roots, &leaves)
+                .map(Wrong)
+                .map_err(|why| if CALL == 20 { NOT_FREE } else { why })
+        }
     }
 
     #[test]
@@ -645,6 +790,11 @@ mod tests {
             replay::<WrongMaker<13>>(memory),
             replay::<WrongMaker<14>>(memory),
             replay::<WrongMaker<15>>(memory),
+            replay::<WrongMaker<16>>(memory),
+            replay::<WrongMaker<17>>(memory),
+            replay::<WrongMaker<18>>(memory),
+            replay::<WrongMaker<19>>(memory),
+            replay::<WrongMaker<20>>(memory),
         ]
         .into_iter()
         .enumerate()
@@ -662,6 +812,20 @@ mod tests {
         let linked = replay::<Linked>(&mut memory);
         assert!(linked.is_ok(), "{linked:?}");
         assert_eq!(replay::<Written>(&mut memory), linked);
+    }
+
+    #[test]
+    fn a_block_of_order_63_that_is_listed_twice_is_refused() {
+        let root = Extent {
+            offset: 1 << 63,
+            order: 63,
+        };
+        let mut memory = vec![0; WORDS];
+        let twice = [Leaf::held(root); 2];
+        let linked = Linked::rebuild_all(&mut memory, 60, &[root], &twice);
+        assert_eq!(linked.err(), Some(NOT_FREE));
+        let written = Written::rebuild_all(&mut memory, 60, &[root], &twice);
+        assert_eq!(written.err(), Some(NOT_FREE));
     }
 
     /// The specification is too slow for a tree this large; the core is not.

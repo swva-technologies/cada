@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Proved allocator cores for Odo
 
-**Status (2026-12-27, v0.19.1):** specifications written and every statement below
+**Status (2026-12-28, v0.19.2):** specifications written and every statement below
 proved. All three cores run: each is proved to match its specification and linked into
-Rust. Odo can pin them. Seventeen calls, a choice of generations and a name for each pool beyond
+Rust. Odo can pin them. Twenty-one calls, a choice of generations and a name for each pool beyond
 the first brief are done too, for what Odo's plan needs. The Linux allocator that this repository used to hold was
 retired in 0.5.0 (decision D9).
 
@@ -51,7 +51,10 @@ capabilities and every seLe4n system call. Nothing here depends on seLe4n.
 | Path | Holds |
 |------|-------|
 | `lean/Cada/Pool/`, `lean/Cada/Pool/Ticket/` | the pool: `Spec` the definitions, `Impl` the code that runs, `Refinement` the proof that it does what `Spec` says, `Theorems` the other proofs (decision D12) |
-| `lean/Cada/BlockTree/`, and `Cheapest/` and `Rebuild/` in it | the block tree, the search for the cheapest region, and a tree from its leaves |
+| `lean/Cada/BlockTree/` | the block tree |
+| `Cheapest/`, `MostSplits/` in it | the search for the cheapest region, and a number of splits that is always enough |
+| `Number/` in it | a number for every block |
+| `Rebuild/`, `RebuildBlocks/` in it | a tree from its leaves, and from all its blocks |
 | `lean/Cada/Heap/` | the region heap |
 | `lean/Cada/Block/`, `Memory/`, `Word/`, `Index/` | what the three share, laid out the same way |
 | `lean/CadaAudit/Layout.lean` | the layout: the roles a file can have, and what each may import |
@@ -99,6 +102,14 @@ Names are in the namespaces `Cada.BlockTree`, `Cada.Pool` and
 | `cheapest` names the block of an order that takes the fewest merges, and refuses exactly when `plan` does (not in the brief) | `cheapest_spec`, `cheapest_refuses_iff` |
 | No steps without a release make a free block of that order with fewer merges (not in the brief) | `cheapest_least` |
 | `stepAt` leads to one chosen block, whenever no byte of it is live, with exactly the merges it needs; a loop with it ends within the bound of `take` (not in the brief) | `stepAt_isOk_iff`, `stepAt_progress`, `cheapest_drive`, `driveAt_simulates` |
+| One take makes at most `maxOrder - k` splits, whatever the kernel answers, and never both a split and a merge (not in the brief) | `drive_few_splits`, `driveAt_splits`, `driveCheapest_few_splits` |
+| `cheapest` can be asked again before every step: with no merge to make its step is `plan`'s, and after a step it names the same block with one merge less (not in the brief) | `cheapest_plan`, `cheapest_stays` |
+| `planCheapest` is `cheapest` and `stepAt` in one. What is said of `drive` holds for a loop over it (not in the brief) | `planCheapest_refuses_iff`, `driveCheapest_eq`, `fits_driveCheapest`, `splits_driveCheapest`, `driveCheapest_simulates` |
+| `mostSplits` is a number of splits that is enough for a list in any order, whatever the kernel answers, and after each take what is left of it is enough for what is left of the list (not in the brief) | `mostSplits_le`, `splitsLeft_le`, `enough_drive`, `enough_driveCheapest` |
+| Every block that a tree can have, divided or not, has a number of its own, and the numbers fill a table of `2 * maxNodes + roots` places (not in the brief) | `number_inj`, `number_lt`, `number_onto`, `State.numbers_nodup`, `State.number_lt` |
+| The halves of a block have neighbouring numbers (not in the brief) | `number_halves`, `State.number_halves` |
+| `fromAllBlocks` accepts a list exactly when some tree over the roots has these blocks, divided ones too, each of them once (not in the brief) | `fromAllBlocks_accepts_iff` |
+| Its live blocks are the leaves marked held, its free blocks the other leaves, and the blocks of any tree, in any order, give that tree back (not in the brief) | `fromAllBlocks_spec`, `fromAllBlocks_blocks` |
 
 `drive` takes the kernel as a function `κ → Step → κ × Bool` over any state `κ`.
 `drive_simulates` carries any relation between `κ` and the tree through a whole
@@ -113,13 +124,18 @@ any splits and merges (`fits_congr`).
 `plan` promises the lowest wholly free region when merges are needed (`plan_lowest`), so it
 cannot also promise the fewest merges. `cheapest` and `stepAt` are separate calls, and `plan`,
 `take` and their theorems are as they were. A caller that has the kernel make each step chooses
-for each request: ask `cheapest` for a block, then `stepAt` for each step towards it.
+for each request: ask `cheapest` for a block, then `stepAt` for each step towards it. Or it asks
+`planCheapest` for each step and remembers no block. `driveBy` is the loop of `drive` with the
+function that names the steps as an argument, so one statement can speak of both loops.
 
 In seLe4n a divided block costs kernel objects and slots, which `fits` does not count.
 `splits` gives the number of divided blocks a list adds, so a caller can check its own
 supplies before the first step. A caller that instead sets supplies aside for
 `Config.maxNodes` divided blocks at start can never run out. If `fits` says yes and
-`splits` refuses, make idle merges until it does not.
+`splits` refuses, make idle merges until it does not, or set aside `mostSplits`. That number is
+`splits` where it accepts. Otherwise it is the smaller of two: the blocks that can still be
+divided, and the orders from each demand up to the largest free block, added up. A take
+that needs merges makes no split, and any other splits one free block down to its order.
 
 ### Pool
 
@@ -290,20 +306,23 @@ replayed against the linked core on the host and on the emulated target.
 ### The block tree that runs
 
 The running tree is `Cada.Core.BlockTree`. Names below are in `Cada.Core.BlockTree` too;
-the proofs are in `lean/Cada/BlockTree/Refinement/`, and in the `Refinement.lean` of `Cheapest/` and `Rebuild/`.
+the proofs are in `lean/Cada/BlockTree/Refinement/`, and in the `Refinement.lean` of each unit inside it.
 
 | Fact | Theorem |
 |------|---------|
 | Planning and committing change the state and answer as the specification does, on every argument | `plan_eq`, `commit_eq`, `planMerge_eq` |
 | `fits` answers as the specification does, for every list with the counts it is given | `fits_eq` |
 | `splits`, the count of divided blocks and its limit `Config.maxNodes` answer as the specification does | `splits_eq`, `divided_eq`, `mostDivided_eq` |
-| The block with the fewest merges, and the steps towards a chosen block, are the specification's, on every argument | `cheapest_eq`, `stepAt_eq` |
+| The block with the fewest merges, and the steps towards a chosen block, are the specification's, on every argument | `cheapest_eq`, `stepAt_eq`, `planCheapest_eq` |
+| The number of splits that is enough is the specification's, for every list with the counts it is given | `mostSplits_eq` |
+| The number of a block is the specification's, and what cannot be a block of the tree is refused | `number_eq` |
 | Any sequence of plans and commits matches too | `run_eq` |
 | Every step that the specification accepts is one that `commit` can be given | `commit_is_call` |
 | `take` does what the specification's does, and changes nothing when it refuses. Its one pass leaves what every split and the take would, one after the other | `take_eq`, `carveAt_eq` |
 | Starting accepts exactly the valid configurations that are within the limits below and fit the memory | `start_eq` |
 | On a fresh tree, `place` succeeds exactly when the specification's does, with the same blocks and state | `place_eq`, `place_refuses_unfit` |
 | On a fresh tree, `cada_tree_rebuild` accepts the same lists as `fromBlocks`, leaves the same tree and refuses for the same reason; the leaves of any tree give it back | `rebuild_eq`, `rebuild_restores` |
+| The same for `cada_tree_rebuild_blocks`, `fromAllBlocks` and all blocks of a tree | `rebuildBlocks_eq`, `rebuildBlocks_restores` |
 | No access leaves the tree's memory | by type: `Mem.get` and `Mem.set` take the proof |
 | The words always hold a well-formed tree | by type: `BlockTree.wf` |
 
@@ -311,9 +330,9 @@ the proofs are in `lean/Cada/BlockTree/Refinement/`, and in the `Refinement.lean
 block to a root. `start` refuses anything else. The specification has none of these
 limits.
 
-**C ABI.** Each call but the four that only read the tree takes the tree's memory and returns the same
+**C ABI.** Each call but the six that only read the tree takes the tree's memory and returns the same
 pointer. Its status is in word 0: 0 done, 1 bad configuration, 2 order too small, 3 exhausted, 4 not free, 5 not
-live, 6 too little memory or demands that overlap the trees, 7 leaves that do not cover the roots. The steps are 0 take, 1 split, 2 merge, 3 release; `commit`
+live, 6 too little memory or demands that overlap the trees, 7 blocks that do not cover the roots. The steps are 0 take, 1 split, 2 merge, 3 release; `commit`
 reads any other number as release.
 
 | Function | Answer |
@@ -331,24 +350,31 @@ reads any other number as release.
 | `cada_tree_divided(tree)` | returns how many blocks are divided, and writes nothing |
 | `cada_tree_most_divided(tree)` | returns the most that can ever be divided, and writes nothing |
 | `cada_tree_rebuild(leaves, words, tree)` | status 0, 4 if a leaf does not fit, or 7; `words` holds the leaves and is only read |
+| `cada_tree_plan_cheapest(tree, order)` | as `cada_tree_plan` |
+| `cada_tree_most_splits(tree, wanted)` | returns the number, and writes nothing; it is never refused |
+| `cada_tree_number(tree, offset, order)` | returns the number, or `2^64 - 1` for what cannot be a block of the tree, and writes nothing |
+| `cada_tree_rebuild_blocks(blocks, words, tree)` | as `cada_tree_rebuild`, with the divided blocks in the list; status 4 also if one of them is missing |
 
 Before `cada_tree_start`, the caller writes the offset of root `r` in word `6 + 3r` and
 its order in word `7 + 3r`. The memory has at least 6 words. Before `cada_tree_place`, on
 a tree that has just started, it writes the order of demand `i` in word `at + 2i`, after
-the trees. If the call is refused, some demands may have been served, so start again. `cada_tree_rebuild` also needs a tree that has just
+the trees. If the call is refused, some demands may have been served, so start again. `cada_tree_rebuild` and `cada_tree_rebuild_blocks` also need a tree that has just
 started, and a new start after a refusal. Leaf `i` is its offset in word `2i` and twice its
-order in word `2i + 1`, plus 1 if it is held.
+order in word `2i + 1`, plus 1 if it is held, and so is block `i`.
 
 **Rust.** `cada_tree::BlockTree<'a, T>`: `words`, `start`, `plan`, `commit`, `take`,
-`release`, `place`, `fits`, `plan_merge`, `cheapest`, `plan_at`, `splits`, `divided`, `most_divided`, `from_blocks`. Committing
+`release`, `place`, `fits`, `plan_merge`, `cheapest`, `plan_at`, `splits`, `divided`, `most_divided`, `from_blocks`,
+`plan_cheapest`, `most_splits`, `number`, `numbers`, `from_all_blocks`. Committing
 a take returns a `Block<T>`, which is not `Copy`. `place` starts a tree with a list of blocks already taken, in any order, and returns no tree if it
 is refused. `from_blocks` makes a tree from a list of `Leaf`, in any order, and gives a
 `Block<T>` for each one that is held. It checks that the list is a tree but not that the
-list is true: who holds a block is for the caller to know, from the kernel.
+list is true: who holds a block is for the caller to know, from the kernel. `from_all_blocks` does
+the same with a list that has the divided blocks too, and gives nothing for those. `numbers` is
+a constant function like `words`: the length of a table with a place for each `number`.
 
 **Bookkeeping.** `8 * (6 + 3 * roots + sum of 2^(levels + 1))` bytes, where a root's
 `levels` is its order less the smallest block's. `place` needs 16 more bytes for each
-block it places. `from_blocks` needs no more. The compiled core is 5,756 bytes of
+block it places. `from_blocks` and `from_all_blocks` need no more. The compiled core is 7,232 bytes of
 code and no data.
 
 | Roots | Smallest block | Bytes |
@@ -375,6 +401,13 @@ that is whole.
 part without a wholly free block of the order, and counts the divided blocks in each such
 block. A count ends when it is as high as the lowest so far, and the walk ends at a block that needs one
 merge. `plan_at` reads each root at most once and then walks down at most 30 levels.
+`plan_cheapest` is `cheapest` and `plan_at` each time, so a block that takes `n` merges is
+searched for `n` times, and its merges are counted again. `most_splits` does what `splits` does, and if that refuses, what `divided` and
+`most_divided` do and 64 steps more. `number` reads each root at most once and none of the trees.
+`from_all_blocks` passes over the list once for each order from the smallest block to the largest
+root, once more to check the orders, and once to give back what is free. It makes at most four
+steps to take a block and one to give it back. The Rust face makes two more for each block that is held, to tell a divided block from
+the others.
 
 **Instructions per call.** Measured as for the pool, on four roots of 1 GiB with 64 KiB
 blocks, so 14 levels. Half of the first root is taken in smallest blocks, and the other
@@ -406,6 +439,11 @@ words and the walks up and down are the same.
 | `cheapest`, for each region of 3 merges | 142.2 | 92.3 |
 | `plan_at`, for a merge | 99.0 | 240.0 |
 | `plan_at`, for a split | 91.0 | 225.0 |
+| `plan_cheapest`, with a block of its order free | 345.0 | 670.0 |
+| `most_splits`, for 3 orders and no merge | 2,073.0 | 2,446.0 |
+| `most_splits`, for each divided block | 88.1 | 59.1 |
+| `number`, in the first root | 59.0 | 44.0 |
+| `from_all_blocks`, for each block | 761.9 | 1,177.6 |
 
 Each row for a separate free block is one call on a tree with 4,096 smallest blocks free, no two of them side by
 side, divided by 4,096. The `divided` row is one call on the same tree. `splits` for 3 orders is
@@ -414,16 +452,20 @@ the Rust version instead of 16: the core's walk takes one step for each move up 
 down, and none of these calls is on a path that a guest waits for. The `from_blocks` row is one
 call for a root of 64 MiB that is all in its 1,024 smallest blocks, one in 16 of them free,
 divided by 1,024. It includes starting the tree.
-The last four rows use that root with all of it free. `cheapest` for the whole root counts
+The last two `cheapest` rows and the `plan_at` rows use that root with all of it free. `cheapest` for the whole root counts
 1,023 merges, and for blocks of 256 KiB it compares 256 regions of 3 merges each. These two rows
 are one call each, divided by those numbers. Their budgets are 32 and 128 instructions over the
 Rust version, for one and for four turns of the walk.
+`from_all_blocks` is one call for the 2,047 blocks of that root, none of them held and the largest
+first, divided by 2,047. On that tree `most_splits` for 3 orders finds that merges must come first, and
+the row is that call divided by its 1,023 divided blocks. Its budget is 32 instructions over the
+Rust version too. `number` costs more for a later root.
 
 The Rust version is higher because it checks its array bounds at run time and the core
 has proved them. It is safe Rust with the same layout and algorithm, not the fastest
 Rust possible.
 
-What is trusted is what the pool trusts. 9,974 calls, among them 100 placements and 234 rebuilds, answered by the specification are
+What is trusted is what the pool trusts. 13,037 calls, among them 100 placements and 468 rebuilds, half of them from all blocks, answered by the specification are
 replayed on the host and on the emulated target.
 
 ### Region heap
@@ -570,7 +612,7 @@ they hold, which the brief did not spell out.
    blocks can take 511 merges. If the kernel refuses part way, the splits and
    merges it accepted remain, and no live block has changed. `cheapest` and `plan_at` find the region
    with the fewest merges, which may be one where `take` would make 511, but the bound is the same: there may be only one region.
-10. **`splits` is a count of divided blocks, not of kernel objects.** What each costs in
+10. **`splits` and `mostSplits` count divided blocks, not kernel objects.** What each costs in
     objects and slots is the caller's to say, and so is when a merge gives them back.
 11. **`take_run` finds only runs inside a group of 64 slots,** 0 to 63, 64 to 127 and so on, and
     only up to the batch limit. Slots taken one at a time leave gaps, so free slots do not
@@ -588,6 +630,14 @@ they hold, which the brief did not spell out.
 14. **`take_never_refuses` needs a bound on releases.** Held and closed slots do not count those
     whose generations ran out. Before there were as many releases as a slot has generations,
     2^48 for the whole range, there are none.
+15. **`mostSplits` counts on every demand being taken in the end.** After the kernel refused a
+    step, what is left of the number is enough if the same block is asked for again. A caller
+    that gives that block up, takes something else or gives a block back asks for a new number.
+    A split that the kernel refused may be tried again, and `made` does not count it.
+16. **`number` does not say that a block is there.** It gives a number to every block that a tree
+    over the roots can have. A smallest block has no halves, so `number_halves` asks for a larger one.
+17. **`fromAllBlocks` takes the caller's word for who holds a leaf,** as `fromBlocks` does. The
+    list has to have every block, so one that the kernel cannot name yet means that it is refused.
 
 ## Order of work
 
@@ -614,6 +664,9 @@ they hold, which the brief did not spell out.
 | 19 | Block tree: find the region that takes the fewest merges, and lead to a chosen block | done | kernel calls for a large grant |
 | 20 | Block tree: make all the splits of a `take` in one pass | done | |
 | 21 | Lay out the Lean files in units (decision D12) | done | |
+| 22 | Block tree: a number of splits that is always enough, and `cheapest` with nothing to remember | done | ids and slots set aside for a large grant |
+| 23 | Block tree: a number for every block | done | finding a block's capability |
+| 24 | Block tree: make a tree again from all its blocks, divided ones too | done | a restart, when seLe4n can list them |
 
 `plan_at` also hands out a block at an address the caller picks. A range that must go to one
 owner, such as a window that a device can reach, can still be a root or a tree of its own.

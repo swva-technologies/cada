@@ -13,7 +13,10 @@ The block tree, slot pool and region heap that Odo will link. Read
 | Path | Charter |
 |------|---------|
 | `Cada/Pool/`, `Cada/Pool/Ticket/` | the slot pool, and its names and tickets |
-| `Cada/BlockTree/`, `Cada/BlockTree/Cheapest/`, `Cada/BlockTree/Rebuild/` | the block tree, the region that takes the fewest merges, and a tree from its leaves |
+| `Cada/BlockTree/` | the block tree |
+| `Cada/BlockTree/Cheapest/`, `Cada/BlockTree/MostSplits/` | the region that takes the fewest merges, and a number of splits that is always enough |
+| `Cada/BlockTree/Number/` | a number for every block |
+| `Cada/BlockTree/Rebuild/`, `Cada/BlockTree/RebuildBlocks/` | a tree from its leaves, and from all its blocks |
 | `Cada/Heap/` | the region heap |
 | `Cada/Index/` | the free-slot index that finds a pool's lowest free slot |
 | `Cada/Block/`, `Cada/Memory/`, `Cada/Word/` | blocks, the caller's memory, and bits of a word |
