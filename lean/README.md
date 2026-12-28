@@ -24,7 +24,8 @@ The block tree, slot pool and region heap that Odo will link. Read
 | `CadaAudit/Examples.lean` | small runs, checked at build time |
 | `CadaAudit/Layout.lean` | the roles a file can have, and what each may import |
 | `CadaAudit/Audit.lean` | fails the build on another axiom, a forbidden import, or a file outside the layout or that nothing imports |
-| `CadaAudit/Compiled.lean` | fails the build if a core compiles to anything but word arithmetic, loads and stores, or if a proof file holds code |
+| `CadaAudit/Compiled.lean` | fails the build if a core compiles to anything but word arithmetic, loads and stores, if the C text of a primitive changes, if `implemented_by` is used, or if a proof file holds code |
+| `CadaAudit/Primitives.lean` | the load and the store, each alone, for the check of their machine code |
 
 A unit's directory holds up to four files:
 

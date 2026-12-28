@@ -8,7 +8,9 @@ that memory is an array. In the compiled code it is a bare `uint64_t *` with no
 header in front of it, and `Mem.get` and `Mem.set` are one load and one store.
 
 These two `extern` definitions are trusted: nothing proves that the C text does
-what the Lean definition beside it says. Two facts make them right.
+what the Lean definition beside it says. `CadaAudit/Compiled.lean` holds the text as it
+is, and the build of `crates/cada-image` checks that each, compiled alone for the target,
+is one load or one store. Two facts make them right.
 
 * **Bounds.** Both take a proof that the index is inside the memory, so an
   access outside it does not elaborate.

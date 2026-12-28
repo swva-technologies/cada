@@ -23,6 +23,10 @@ core makes one, so the linker drops the twins, and they are not read here. The
 same goes for the splitters Lean makes for proofs about a `match`. Neither can be
 exported, and a core function that calls one is refused.
 
+A core has three primitives whose C text is written here, not by Lean. The audit holds
+each to that text, to what it borrows, and to what proofs may know of it. It also refuses
+`implemented_by`, which would run other code than the proofs are about.
+
 A specification may be compiled, because the vectors and the examples run it. No core can
 call it: it is not in an `Impl` module. Nothing written in a `Refinement` or `Theorems`
 module of `Cada` or `CadaTable` may be compiled at all.
@@ -107,6 +111,61 @@ def plantedPeek (m : Core.Mem) : Array UInt64 := m.words.push 0
 /-- Counts without bound. -/
 def plantedCount (x : UInt64) : Nat := x.toNat
 
+/-- A definition whose code is C text. Nothing proves that the text is right, so a change to
+it must be made here too. -/
+structure Primitive where
+  /-- The definition. -/
+  name : Name
+  /-- Its C text. -/
+  text : String
+  /-- Which parameters it borrows. The memory that `Mem.set` changes must be its own. -/
+  borrows : List Bool
+  /-- Whether proofs know nothing of what it answers. -/
+  isOpaque : Bool
+
+/-- The three trusted or checked primitives. -/
+def primitives : List Primitive :=
+  [⟨``Cada.Core.Mem.get, "((uint64_t const *)#1)[#2]", [true, false, false], false⟩,
+   ⟨``Cada.Core.Mem.set, "(((uint64_t *)#1)[#2] = #3, #1)", [false, false, false, false], false⟩,
+   ⟨``Cada.Core.guess, "((uint64_t)__builtin_ctzg((uint64_t)#1, 64))", [false], true⟩]
+
+/-- How definition `n` differs from primitive `p`, if it does. -/
+def primitiveFault? (env : Environment) (n : Name) (p : Primitive) : Option String :=
+  let known := match env.find? n with
+    | some (.opaqueInfo _) => false
+    | _ => true
+  match findEnvDecl env n, getExternAttrData? env n with
+  | some (.extern (xs := xs) ..), some data =>
+    if data.entries != [.inline `c p.text] then some s!"{n} does not have the C text listed for {p.name}"
+    else if xs.toList.map (·.borrow) != p.borrows then some s!"{n} does not borrow as listed for {p.name}"
+    else if known == p.isOpaque then some s!"{n} should be opaque exactly if {p.name} is listed so"
+    else none
+  | _, _ => some s!"{n} is not a primitive"
+
+/-- Whether other code runs in place of a definition. Lean does this itself only for what it
+makes for a type. -/
+def isSwapped (env : Environment) (n : Name) : Bool :=
+  (Compiler.getImplementedBy? env n).isSome && !madeForType env n
+
+/-- Stores something else. -/
+@[extern c inline "(((uint64_t *)#1)[#2] = #3 + 1, #1)"]
+def plantedText (m : Core.Mem) (i v : UInt64) (h : i.toNat < m.size) : Core.Mem := m.set i v h
+
+/-- Changes memory that is not its own. -/
+@[extern c inline "(((uint64_t *)#1)[#2] = #3, #1)"]
+def plantedBorrow (m : @& Core.Mem) (i v : UInt64) (h : i.toNat < m.size) : Core.Mem := m.set i v h
+
+/-- A guess that proofs believe to be 0. -/
+@[extern c inline "((uint64_t)__builtin_ctzg((uint64_t)#1, 64))"]
+def plantedKnown (_ : UInt64) : UInt64 := 0
+
+/-- What runs in place of the next one. -/
+def plantedOther (_ : UInt64) : UInt64 := 1
+
+/-- Not what runs. -/
+@[implemented_by plantedOther]
+def plantedSwap (x : UInt64) : UInt64 := x
+
 -- The audit refuses each planted function, so it can refuse.
 run_cmd do
   let env ← getEnv
@@ -117,6 +176,13 @@ run_cmd do
     if (refusedIn wordOperations.contains b).isEmpty then
       throwError m!"the audit accepts {f}"
     refused := refused + 1
+  for (f, name) in [(``plantedText, ``Core.Mem.set), (``plantedBorrow, ``Core.Mem.set),
+      (``plantedKnown, ``Core.guess)] do
+    let some p := primitives.find? (·.name == name) | throwError m!"{name} is not listed"
+    if (primitiveFault? env f p).isNone then throwError m!"the audit takes {f} for {name}"
+    refused := refused + 1
+  unless isSwapped env ``plantedSwap do throwError m!"the audit accepts {``plantedSwap}"
+  refused := refused + 1
   logInfo m!"compiled-core audit: {refused} planted functions refused"
 
 run_cmd do
@@ -142,14 +208,32 @@ run_cmd do
       for why in refusedIn allowed b do
         violations := violations.push s!"{d.name} {why}"
     | .extern (f := f) .. =>
-      -- The three trusted or checked primitives, and no other.
-      unless [``Cada.Core.Mem.get, ``Cada.Core.Mem.set, ``Cada.Core.guess].contains f do
+      unless primitives.any (·.name == f) do
         violations := violations.push s!"{f} is an unknown primitive"
+  for p in primitives do
+    if let some why := primitiveFault? env p.name p then violations := violations.push why
   if bodies = 0 then
     violations := violations.push "no compiled core found: the audit read nothing"
   unless violations.isEmpty do
     throwError m!"compiled-core audit failed:\n{"\n".intercalate violations.toList}"
   logInfo m!"compiled-core audit: {bodies} functions, no allocation and no reference count"
+
+-- What the proofs are about is what runs.
+run_cmd do
+  let env ← getEnv
+  let mut violations : Array String := #[]
+  let mut constants : Nat := 0
+  for h : i in [0:env.header.moduleNames.size] do
+    unless laidOut.contains env.header.moduleNames[i].getRoot do continue
+    for n in env.header.moduleData[i]!.constNames do
+      constants := constants + 1
+      if isSwapped env n then
+        violations := violations.push s!"{n} has `implemented_by`: other code runs in its place"
+  if constants = 0 then
+    violations := violations.push "no declaration found: the audit read nothing"
+  unless violations.isEmpty do
+    throwError m!"swapped-code audit failed:\n{"\n".intercalate violations.toList}"
+  logInfo m!"swapped-code audit: {constants} declarations, none with other code in its place"
 
 /-- A function that `isWritten` must see. -/
 def plantedPublic (x : Nat) : Nat := x + 1

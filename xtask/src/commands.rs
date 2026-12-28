@@ -55,10 +55,10 @@ pub fn gen(root: &Path, args: &[String]) -> Outcome {
     r.finish()
 }
 
-/// `test` — run the Rust tests. The Lean checks run in `lean`.
+/// `test` — run the Rust tests, the cores' twice. The Lean checks run in `lean`.
 pub fn test(root: &Path) -> Outcome {
     let mut r = Runner::new(root);
-    r.run("workspace tests", "cargo", &["test", "--workspace"]);
+    test_steps(&mut r);
     r.finish()
 }
 
@@ -110,7 +110,7 @@ pub fn ci(root: &Path) -> Outcome {
         &["run", "-q", "-p", "size-class-gen", "--", "--check"],
     );
     lint_steps(&mut r, root);
-    r.run("workspace tests", "cargo", &["test", "--workspace"]);
+    test_steps(&mut r);
     image_steps(&mut r);
     doc_steps(&mut r);
     lean_steps(&mut r);
@@ -192,6 +192,32 @@ fn markdownlint_step(r: &mut Runner<'_>) {
             "markdownlint not found; skipping (CI runs it). Install: npm i -g markdownlint-cli2",
         );
     }
+}
+
+/// Run the Rust tests, and the cores' tests again with their C compiled so that undefined
+/// behavior stops the program. The second build has a folder of its own, so that neither
+/// makes the other start over.
+fn test_steps(r: &mut Runner<'_>) {
+    r.run("workspace tests", "cargo", &["test", "--workspace"]);
+    r.run(
+        "the cores' tests, stopped by undefined behavior in C",
+        "env",
+        &[
+            "CADA_TRAP_UNDEFINED=1",
+            "cargo",
+            "test",
+            "--target-dir",
+            "target/trap",
+            "-p",
+            "cada-pool",
+            "-p",
+            "cada-tree",
+            "-p",
+            "cada-heap",
+            "-p",
+            "cada-image",
+        ],
+    );
 }
 
 /// Build and check the Lean package. A missing `lake` is a non-fatal skip here, so

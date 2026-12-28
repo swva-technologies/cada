@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Proved allocator cores for Odo
 
-**Status (2026-12-28, v0.19.2):** specifications written and every statement below
+**Status (2026-12-28, v0.19.3):** specifications written and every statement below
 proved. All three cores run: each is proved to match its specification and linked into
 Rust. Odo can pin them. Twenty-one calls, a choice of generations and a name for each pool beyond
 the first brief are done too, for what Odo's plan needs. The Linux allocator that this repository used to hold was
@@ -61,10 +61,11 @@ capabilities and every seLe4n system call. Nothing here depends on seLe4n.
 | `lean/CadaAudit/Surface.lean` | **start here:** every promised statement in one file, checked against its proof |
 | `lean/CadaAudit/Examples.lean` | small runs, checked at build time |
 | `lean/CadaAudit/Audit.lean` | fails the build on another axiom, another import, an import the layout forbids, or a file nothing imports |
-| `lean/CadaAudit/Compiled.lean` | fails the build if a core compiles to an allocation, a reference count or a call out, or if a proof file holds code |
+| `lean/CadaAudit/Compiled.lean` | fails the build if a core compiles to an allocation, a reference count or a call out, if the C text of a primitive changes, if `implemented_by` puts other code in a definition's place, or if a proof file holds code |
+| `lean/CadaAudit/Primitives.lean` | the load and the store, each alone, for the check of their machine code |
 | `crates/cada-pool`, `crates/cada-tree`, `crates/cada-heap` | the Rust faces of the cores |
 | `crates/build` | the build they share, which links each core by itself |
-| `crates/cada-image` | the test program: replay and instruction counts |
+| `crates/cada-image` | the test program: replay and instruction counts. Its build checks the machine code of the load and the store |
 
 `cargo xtask lean` builds and audits the Lean side, `cargo xtask test` and
 `cargo xtask image` the linked code.
@@ -293,12 +294,22 @@ call costs over 16 instructions more than the Rust version, the budget Odo's pil
 **Trusted, beyond Lean's kernel and the three axioms.**
 
 - Lean's compiler, the C compiler, the Rust compiler and the linker.
-- `Mem.get` and `Mem.set`: one C load and one C store.
+- `Mem.get` and `Mem.set`: one C load and one C store. The checks below narrow this, but
+  the compiler must still treat them inside a core as it does alone.
 - The Rust face's `unsafe` calls: that the memory is the pool's alone and is as long as
   `cada_pool_words` said, and that the range of generations is one. A C assertion checks each function's type.
 
 The processor's trailing-zero count is **not** trusted. The proofs take it to be any
 number at all, and the core falls back to its own search if it is wrong.
+
+**Checks on what is trusted.** Each one refuses a planted fault every time it runs.
+
+| Check | Where |
+|-------|-------|
+| The three primitives have exactly the expected C text, borrow only what they should, and the trailing-zero count stays unknown to proofs | `lean/CadaAudit/Compiled.lean` |
+| No definition has `implemented_by`, which would run other code than the proofs are about | `lean/CadaAudit/Compiled.lean` |
+| The load and the store, each compiled alone for the target, are `ldr x0, [x0, x1, lsl #3]` and `str x2, [x0, x1, lsl #3]`, and a return | the build of `crates/cada-image` for the target, so `cargo xtask image` |
+| The cores' tests and the replays pass on the host when undefined behavior in the cores' C stops the program | `cargo xtask test` |
 
 As a test of what is trusted, 3,632 calls answered by the executable specification are
 replayed against the linked core on the host and on the emulated target.

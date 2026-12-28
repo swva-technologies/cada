@@ -10,7 +10,7 @@ Cada holds the proved memory allocator cores for Odo, a virtual machine monitor
 for the seLe4n microkernel: a block tree, a slot pool and a region heap. They are
 specified and proved in Lean 4, compiled to C and linked into Rust.
 Cada supplies the mechanism; Odo supplies the policy and every kernel call.
-Lean 4.37.1, workspace version `0.19.2`.
+Lean 4.37.1, workspace version `0.19.3`.
 
 The project was called TopoMalloc until 0.6.0. Its general-purpose
 Linux allocator was retired in 0.5.0. Commit `bd318a8` is the last with its code. Do
@@ -24,7 +24,7 @@ cargo xtask ci              # the exact sequence CI runs: fmt, gen --check, lint
 cargo xtask lean            # lake build, lake exe check, and the audits
 cargo xtask gen [--check]   # regenerate / verify the size-class table (G-table)
 cargo xtask lint            # clippy -D warnings, SPDX, Lean style, markdownlint, shellcheck, deny
-cargo xtask test            # the Rust tests
+cargo xtask test            # the Rust tests, the cores' again with undefined behavior in C trapped
 cargo xtask image           # replay the specification on an emulated Cortex-A76, count instructions
 cargo xtask fmt --check
 ```
@@ -58,6 +58,8 @@ Lean, because it compiles the cores. The run in `image` is skipped with a notice
 - **A core stands alone.** It uses no part of Lean's runtime, and memory only through
   `Mem.get` and `Mem.set`. The build links each core by itself, and
   `lean/CadaAudit/Compiled.lean` reads its compiled form. Never relax either.
+- **What the proofs are about is what runs.** No `implemented_by`. The C text of the three
+  primitives changes only together with the audit's copy of it.
 - **No speed claim without a measurement.**
 - **Never hand-edit the generated table,**
   `lean/CadaTable/SizeClass/Impl/Table.lean`. Edit

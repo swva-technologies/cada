@@ -15,7 +15,7 @@ cargo xtask setup           # install the pinned Lean toolchain
 cargo xtask ci              # the exact sequence CI runs
 cargo xtask lean            # build the Lean libraries, run `lake exe check` and the audits
 cargo xtask gen [--check]   # regenerate or verify the size-class table
-cargo xtask test
+cargo xtask test            # the Rust tests, the cores' again with undefined behavior in C trapped
 cargo xtask image           # run the cores on an emulated Cortex-A76 and count instructions
 cargo xtask fmt --check
 cargo xtask lint
