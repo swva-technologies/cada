@@ -814,6 +814,20 @@ mod tests {
         assert_eq!(replay::<Written>(&mut memory), linked);
     }
 
+    #[test]
+    fn a_block_of_order_63_that_is_listed_twice_is_refused() {
+        let root = Extent {
+            offset: 1 << 63,
+            order: 63,
+        };
+        let mut memory = vec![0; WORDS];
+        let twice = [Leaf::held(root); 2];
+        let linked = Linked::rebuild_all(&mut memory, 60, &[root], &twice);
+        assert_eq!(linked.err(), Some(NOT_FREE));
+        let written = Written::rebuild_all(&mut memory, 60, &[root], &twice);
+        assert_eq!(written.err(), Some(NOT_FREE));
+    }
+
     /// The specification is too slow for a tree this large; the core is not.
     #[test]
     fn a_large_tree_fills_in_order_and_becomes_one_block_again() {

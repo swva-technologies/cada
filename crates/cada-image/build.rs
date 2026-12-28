@@ -27,7 +27,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         &[
             "build",
             "Cada.Pool.Ticket.Spec",
-            "Cada.BlockTree.Rebuild.Spec",
+            "Cada.BlockTree.MostSplits.Spec",
+            "Cada.BlockTree.Number.Spec",
+            "Cada.BlockTree.RebuildBlocks.Spec",
             "Cada.BlockTree.Cheapest.Spec",
             "Cada.Heap.Spec",
         ],
@@ -58,6 +60,8 @@ fn lake(root: &Path, arguments: &[&str]) -> Result<Vec<u8>, Box<dyn Error>> {
     if done.status.success() {
         return Ok(done.stdout);
     }
-    let said = String::from_utf8_lossy(&done.stderr).into_owned();
+    // Lean prints its errors to the standard output.
+    let said = [done.stdout, done.stderr].concat();
+    let said = String::from_utf8_lossy(&said);
     Err(format!("lake {arguments:?} failed:\n{said}").into())
 }

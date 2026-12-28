@@ -148,15 +148,16 @@ impl<'a> Direct<'a> {
         if self.commit(Step::Take(block)) {
             return true;
         }
+        // Nothing is around a block of the largest order, and 64 is too far to shift.
+        if block.order >= top {
+            return false;
+        }
         let order = block.order + 1;
         let around = Extent {
             offset: block.offset >> order << order,
             order,
         };
-        block.order < top
-            && self.release(around)
-            && self.commit(Step::Split(around))
-            && self.commit(Step::Take(block))
+        self.release(around) && self.commit(Step::Split(around)) && self.commit(Step::Take(block))
     }
 
     #[inline]
