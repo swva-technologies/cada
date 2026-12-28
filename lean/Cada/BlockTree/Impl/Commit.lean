@@ -65,6 +65,9 @@ structure Wf (m : Mem) : Prop where
   after : ∀ r < count m, 6 + 3 * count m ≤ baseOf m r
   /-- They do not overlap. -/
   apart : ∀ r s, r < s → s < count m → baseOf m r + 2 ^ (levelOf m r + 1) ≤ baseOf m s
+  /-- They lie one after the other, with nothing between them. -/
+  packed : ∀ r < count m, baseOf m r =
+    6 + 3 * count m + ((List.range r).map fun s => 2 ^ (levelOf m s + 1)).sum
   /-- Each holds what it seems to. -/
   holds : ∀ r < count m, Holds m (baseOf m r) 1 (levelOf m r) (treeOf m r)
   /-- The roots are ones the specification allows. -/
@@ -98,7 +101,7 @@ theorem Wf.update {m m' : Mem} (h : Wf m) (hs : m'.size = m.size) {ts : Nat → 
   have et : ∀ r < count m, treeOf m' r = ts r := by
     intro r hr; unfold treeOf; rw [eb r hr, el r hr]
     exact (hh r hr).treeAt_eq (h.room r hr).level
-  refine ⟨⟨by rw [en]; exact h.few, by rw [en, hs]; exact h.table, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+  refine ⟨⟨by rw [en]; exact h.few, by rw [en, hs]; exact h.table, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     en, em, fun r hr => ⟨er r hr, et r hr⟩⟩
   · intro r hr; rw [en] at hr; rw [el r hr, em]; exact h.order r hr
   · intro r hr; rw [en] at hr; rw [el r hr, eb r hr]
@@ -106,6 +109,10 @@ theorem Wf.update {m m' : Mem} (h : Wf m) (hs : m'.size = m.size) {ts : Nat → 
   · intro r hr; rw [en] at hr; rw [en, eb r hr]; exact h.after r hr
   · intro r s hrs hs'; rw [en] at hs'
     rw [eb r (by omega), el r (by omega), eb s hs']; exact h.apart r s hrs hs'
+  · intro r hr; rw [en] at hr
+    rw [en, eb r hr, h.packed r hr]
+    congr 2
+    exact List.map_congr_left fun s hs => by rw [el s (by have := List.mem_range.mp hs; omega)]
   · intro r hr; rw [en] at hr; rw [eb r hr, el r hr, et r hr]; exact hh r hr
   · have : (stateOf m').config = (stateOf m).config := by
       simp only [State.config, stateOf, em, en, List.map_map]

@@ -196,7 +196,7 @@ theorem startMem_spec (mn n len : UInt64) (s : Roots len) :
       have hr := List.mem_range.mp hr
       simp [ert r hr, etr r hr]
   have hv := (rootOk_iff h1').mp hok
-  refine .inl ⟨r0, hv.1, hv.2, by omega, ⟨by omega, by omega, ?_, ?_, ?_, ?_, ?_, ?_⟩, est⟩
+  refine .inl ⟨r0, hv.1, hv.2, by omega, ⟨by omega, by omega, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, est⟩
   · intro r hr; rw [en] at hr; rw [el r hr, em]; have := hok r hr; unfold RootOk at this; omega
   · intro r hr; rw [en] at hr
     have h5 := placeOf_mono s.mem mn.toNat n.toNat hr
@@ -206,6 +206,10 @@ theorem startMem_spec (mn n len : UInt64) (s : Roots len) :
   · intro r hr; rw [en] at hr; rw [en, eb r hr]; exact low r hr
   · intro r q hrq hq; rw [en] at hq
     rw [eb r (by omega), el r (by omega), eb q hq]; exact placeOf_mono _ _ _ hrq
+  · intro r hr; rw [en] at hr
+    rw [en, eb r hr, placeOf_sum]
+    congr 2
+    exact List.map_congr_left fun q hq => by rw [el q (by have := List.mem_range.mp hq; omega)]
   · intro r hr; rw [en] at hr; rw [etr r hr]; exact eh r hr
   · have : (stateOf m).config = c := by
       rw [est]; simp [State.config, Function.comp_def]

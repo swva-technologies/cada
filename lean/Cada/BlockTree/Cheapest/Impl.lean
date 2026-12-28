@@ -566,4 +566,16 @@ def stepAt (p : BlockTree) (off ord : UInt64) : BlockTree :=
       (p.wf.quiet (stepIn_quiet p.wf r hr' off ord (hf.2.1 hr'))).1⟩
   else ⟨status p.mem hs 4, (p.wf.quiet (status_quiet hs _)).1⟩
 
+/-- The next step towards the block of order `o` that takes the fewest merges: `cheapest` and
+then `stepAt`. -/
+@[export cada_tree_plan_cheapest]
+def planCheapest (p : BlockTree) (o : UInt64) : BlockTree :=
+  let q := cheapest p o
+  have hs : 4 ≤ q.mem.size := by have := q.wf.table; omega
+  if q.mem.get 0 (by simp; omega) = 0 then
+    let off := q.mem.get 2 (by simp; omega)
+    let ord := q.mem.get 3 (by simp; omega)
+    stepAt q off ord
+  else q
+
 end Cada.Core.BlockTree

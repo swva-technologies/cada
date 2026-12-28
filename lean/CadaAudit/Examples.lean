@@ -113,6 +113,34 @@ def empty : BlockTree.State := ⟨12, [(⟨0, 20⟩, .free)]⟩
     BlockTree.fromBlocks c (l.take 1 ++ l) = .error .badLeaf &&
     BlockTree.fromBlocks c (⟨⟨0, 11⟩, true⟩ :: l.tail) = .error .badLeaf
 
+-- A tree comes back from all its blocks in any order, however the divided ones are marked. One
+-- that is lost is missed, a divided one too.
+#guard
+  let s := (takes empty [12, 19, 14]).2
+  let c := BlockTree.State.config s
+  let l := s.blocks.map fun b => (⟨b, !s.free.contains b⟩ : BlockTree.Leaf)
+  let freed := l.map fun l => { l with held := s.live.contains l.block }
+  BlockTree.fromAllBlocks c l = .ok s && BlockTree.fromAllBlocks c l.reverse = .ok s &&
+    BlockTree.fromAllBlocks c freed = .ok s &&
+    (List.range l.length).all (fun i => !isOk (BlockTree.fromAllBlocks c (l.eraseIdx i))) &&
+    l.all fun x => !isOk (BlockTree.fromAllBlocks c (x :: l))
+
+-- In a reserve of 1 GiB in 2 MiB blocks, all free and with one merge missing in each half, a
+-- block of 512 MiB takes a merge and no split. Splits alone are not enough, and yet no split has
+-- to be paid for, where the blocks that can still be divided are more than 500.
+#guard
+  let quarters := (List.range 4).map fun i => (⟨⟨i <<< 28, 28⟩, false⟩ : BlockTree.Leaf)
+  match BlockTree.fromBlocks ⟨21, [⟨0, 30⟩]⟩ quarters with
+  | .error _ => false
+  | .ok s =>
+    BlockTree.splits s [⟨0, 29⟩] = .error .exhausted && s.config.maxNodes - s.nodes = 508 &&
+      BlockTree.mostSplits s [⟨0, 29⟩] = 0 && BlockTree.mostSplits s [⟨0, 29⟩, ⟨1, 27⟩] = 1
+
+-- The root is number 0, the halves are 1 and 2, and the pages are last.
+#guard region.number ⟨0, 20⟩ = 0 && region.number ⟨0, 19⟩ = 1 && region.number ⟨524288, 19⟩ = 2 &&
+  region.number ⟨0, 12⟩ = 255 && region.number ⟨1044480, 12⟩ = 510 && region.numbers = 511
+#guard BlockTree.Config.number ⟨12, [⟨0, 13⟩, ⟨8192, 12⟩]⟩ ⟨8192, 12⟩ = 3
+
 /-! ## Pool -/
 
 #guard

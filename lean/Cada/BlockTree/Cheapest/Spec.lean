@@ -14,6 +14,10 @@ want the region that takes the fewest instead. That is two questions:
   some block of an order. It changes nothing.
 
 `driveAt` is the caller's loop for one block, as `drive` is for one order.
+
+`planCheapest s k` puts the two together: the next step towards the block that `cheapest`
+names now. A caller that asks again after every step is led to the same block, so it has
+nothing to remember. `driveBy planCheapest` is that caller's loop.
 -/
 
 namespace Cada.BlockTree
@@ -108,9 +112,39 @@ def driveAt {κ : Type} (call : κ → Step → κ × Bool) (b : Block) : Nat �
           | .take b => ⟨s', x', [step], .ok b⟩
           | _ => let d := driveAt call b fuel x' s'; { d with trace := step :: d.trace }
 
+/-- The next step towards the block of order `k` that takes the fewest merges. It changes
+nothing. -/
+def planCheapest (s : State) (k : Nat) : Except Refusal Step :=
+  match cheapest s k with
+  | .ok (b, _) => stepAt s b
+  | .error r => .error r
+
+/-- The caller's loop when `next` names the steps: `drive` is this loop with `plan`. -/
+def driveBy {κ : Type} (next : State → Nat → Except Refusal Step)
+    (call : κ → Step → κ × Bool) (k : Nat) : Nat → κ → State → Drive κ
+  | 0, x, s => ⟨s, x, [], .error .unfinished⟩
+  | fuel + 1, x, s =>
+    match next s k with
+    | .error r => ⟨s, x, [], .error (.refused r)⟩
+    | .ok step =>
+      match call x step with
+      | (x', false) => ⟨s, x', [step], .error (.failed step)⟩
+      | (x', true) =>
+        match commit s step with
+        | .error r => ⟨s, x', [step], .error (.refused r)⟩
+        | .ok s' =>
+          match step with
+          | .take b => ⟨s', x', [step], .ok b⟩
+          | _ => let d := driveBy next call k fuel x' s'; { d with trace := step :: d.trace }
+
 /-- A merge. -/
 def Step.isMerge : Step → Bool
   | .merge _ => true
+  | _ => false
+
+/-- A split. -/
+def Step.isSplit : Step → Bool
+  | .split _ => true
   | _ => false
 
 /-- A release. -/
