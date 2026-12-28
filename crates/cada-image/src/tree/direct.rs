@@ -112,6 +112,53 @@ impl<'a> Direct<'a> {
         Ok(tree)
     }
 
+    /// Starts a tree that has these blocks, divided ones too. A refusal says whether they all
+    /// fit, and so leave part of the roots out.
+    #[inline(never)]
+    pub(crate) fn rebuild_all(
+        memory: &'a mut [u64],
+        smallest: u32,
+        roots: &[Extent],
+        blocks: &[Leaf],
+    ) -> Result<Self, bool> {
+        let mut tree = Self::start(memory, smallest, roots);
+        let top = roots.iter().map(|r| r.order).max().unwrap_or(0);
+        let orders = blocks.iter().map(|b| b.extent().order);
+        if orders.clone().any(|order| order < smallest || order > top) {
+            return Err(false);
+        }
+        for order in (smallest..=top).rev() {
+            for block in blocks.iter().map(Leaf::extent).filter(|b| b.order == order) {
+                if !tree.take_listed(block, top) {
+                    return Err(false);
+                }
+            }
+        }
+        if tree.plan(smallest).is_some() {
+            return Err(true);
+        }
+        for block in blocks.iter().filter(|b| !b.is_held()) {
+            tree.release(block.extent());
+        }
+        Ok(tree)
+    }
+
+    /// Takes a free block, or divides the held block that it is a half of and takes it then.
+    fn take_listed(&mut self, block: Extent, top: u32) -> bool {
+        if self.commit(Step::Take(block)) {
+            return true;
+        }
+        let order = block.order + 1;
+        let around = Extent {
+            offset: block.offset >> order << order,
+            order,
+        };
+        block.order < top
+            && self.release(around)
+            && self.commit(Step::Split(around))
+            && self.commit(Step::Take(block))
+    }
+
     #[inline]
     pub(crate) fn smallest(&self) -> u32 {
         self.memory[SMALLEST] as u32
@@ -312,6 +359,30 @@ impl<'a> Direct<'a> {
         self.first_merge(root, node, block.offset, level)
     }
 
+    /// The next step towards the block of this order that takes the fewest merges.
+    #[inline(never)]
+    pub(crate) fn plan_cheapest(&mut self, order: u32) -> Option<Step> {
+        let (block, _) = self.cheapest(order)?;
+        self.plan_at(block)
+    }
+
+    /// The number of this block among all that a tree over these roots can have.
+    #[inline(never)]
+    pub(crate) fn number(&self, block: Extent) -> Option<u64> {
+        let count = self.memory[COUNT] as usize;
+        let (r, root) = (0..count).map(|r| (r, self.root(r))).find(|(_, root)| {
+            let distance = block.offset.checked_sub(root.offset);
+            distance.is_some_and(|d| d >> (root.level + self.smallest()) == 0)
+        })?;
+        let level = block.order.checked_sub(self.smallest())?;
+        let distance = block.offset - root.offset;
+        if level > root.level || distance >> block.order << block.order != distance {
+            return None;
+        }
+        let node = (1 << (root.level - level)) + (distance >> block.order);
+        Some((root.at - TABLE - 3 * count - r) as u64 + node - 1)
+    }
+
     /// The first node after `node`, of this level, that is not below it, going up as
     /// far as needed.
     #[inline]
@@ -401,6 +472,27 @@ impl<'a> Direct<'a> {
             }
         }
         (need == 0).then_some(splits)
+    }
+
+    /// A number of splits that is enough to take this many blocks of each order.
+    #[inline(never)]
+    pub(crate) fn most_splits(&self, wanted: &[u64; 64]) -> u64 {
+        let smallest = self.smallest();
+        let small = (0..smallest).any(|o| wanted[o as usize] != 0);
+        if let Some(splits) = self.splits(wanted).filter(|_| !small) {
+            return splits;
+        }
+        let limit = self.most_divided() - self.divided();
+        let all = (0..self.memory[COUNT] as usize).fold(0, |all, r| all | self.top(r));
+        let Some(level) = (all & 0x7fff_ffff).checked_ilog2() else {
+            return 0;
+        };
+        let (mut blocks, mut splits) = (0_u64, 0_u64);
+        for &count in &wanted[..(level + smallest) as usize] {
+            blocks = blocks.saturating_add(count);
+            splits = splits.saturating_add(blocks);
+        }
+        splits.min(limit)
     }
 
     /// How many blocks are divided.

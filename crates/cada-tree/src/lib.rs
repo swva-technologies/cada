@@ -40,7 +40,9 @@
 //! [`BlockTree::fits`] says, before the first kernel call, whether a whole list of
 //! blocks can be had. After a yes, taking them largest first is refused by nothing but
 //! the kernel. [`BlockTree::splits`] says how many splits that takes, for a caller that
-//! spends something of its own on each. With time to spare, [`BlockTree::plan_merge`] names a merge to make.
+//! spends something of its own on each. Where merges must come first it gives no number, and
+//! [`BlockTree::most_splits`] gives one that is always enough. With time to spare,
+//! [`BlockTree::plan_merge`] names a merge to make.
 //!
 //! When no free block is large enough, `plan` merges the first region that is wholly free,
 //! however finely it is divided. [`BlockTree::cheapest`] names the block that takes the
@@ -64,11 +66,19 @@
 //! assert_eq!(block.extent(), extent);
 //! ```
 //!
+//! [`BlockTree::plan_cheapest`] does both in one call. It leads to the same block each time it
+//! is asked, so the caller has no block to remember between two kernel calls.
+//!
+//! A caller that keeps something for each block, such as the kernel's name for it, can keep it
+//! in a table: [`BlockTree::number`] is a block's place there, and [`BlockTree::numbers`] the
+//! length of the table.
+//!
 //! For a region the caller already owns, [`BlockTree::take`] makes all the steps, and
 //! [`BlockTree::place`] starts a tree with a list of blocks already taken.
 //!
 //! After a restart, when the kernel still holds the blocks but the tree's memory is gone,
 //! [`BlockTree::from_blocks`] makes the tree again from the list of the kernel's blocks.
+//! [`BlockTree::from_all_blocks`] does so when the list has the divided blocks as well.
 //!
 //! A block is given back by value, so giving it back twice does not compile:
 //!
@@ -115,6 +125,8 @@ const BAD_ORDER: u64 = 2;
 const REFUSED: u64 = 1 << 63;
 /// The status of a start that needs more memory.
 const TOO_LITTLE: u64 = 6;
+/// The number of what cannot be a block of the tree.
+const NO_NUMBER: u64 = u64::MAX;
 /// The status of a list of blocks that leaves part of the roots out.
 const GAP: u64 = 7;
 
@@ -227,7 +239,8 @@ pub enum PlaceError {
 }
 
 /// A block that is not divided, as [`BlockTree::from_blocks`] reads it: which bytes it is,
-/// and whether it is held or free.
+/// and whether it is held or free. [`BlockTree::from_all_blocks`] reads divided blocks in the
+/// same form, and ignores whether they are held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 pub struct Leaf([u64; 2]);
@@ -262,13 +275,15 @@ impl Leaf {
     }
 }
 
-/// Why [`BlockTree::from_blocks`] did not make a tree.
+/// Why [`BlockTree::from_blocks`] or [`BlockTree::from_all_blocks`] did not make a tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RebuildError {
     /// The tree itself does not start.
     Start(StartError),
     /// A block is not aligned to its size, is smaller than the smallest block, is not
-    /// inside a root, or overlaps another block of the list.
+    /// inside a root, or overlaps another block of the list. From
+    /// [`BlockTree::from_all_blocks`]: it is listed twice, or the block that it is a half of is
+    /// not in the list.
     Misfit,
     /// The blocks leave part of a root out.
     Gap,
@@ -310,6 +325,21 @@ impl<'a, T> BlockTree<'a, T> {
             rest = others;
         }
         Some(words)
+    }
+
+    /// How many numbers [`number`](Self::number) gives to the blocks of these roots: the length
+    /// of a table with a place for each block that a tree can have, and no place too many.
+    /// `None` if the roots are over the limits.
+    ///
+    /// It is a constant like [`words`](Self::words), and always twice
+    /// [`most_divided`](Self::most_divided) and the number of roots.
+    #[must_use]
+    pub const fn numbers(min_order: u32, roots: &[Extent]) -> Option<usize> {
+        // A root's tree has one word more than it can have blocks.
+        match Self::words(min_order, roots) {
+            Some(words) => Some(words - HEADER - (ROW + 1) * roots.len()),
+            None => None,
+        }
     }
 
     /// Starts a tree with every root one free block. The roots are in order of
@@ -383,6 +413,25 @@ impl<'a, T> BlockTree<'a, T> {
         unsafe { linked::cada_tree_cheapest(self.memory.as_mut_ptr(), order.into()) };
         self.refused()?;
         Ok((self.answer(), self.word(1)))
+    }
+
+    /// The next step towards the block of this order that takes the fewest merges:
+    /// [`cheapest`](Self::cheapest) and then [`plan_at`](Self::plan_at) in one call. It changes
+    /// nothing.
+    ///
+    /// Commit each step and ask again, as with [`plan`](Self::plan). It leads to the same block
+    /// each time, until that is taken or something else changes the tree. It is refused exactly
+    /// when `plan` is, gives the same step where no merge is needed, and what
+    /// [`fits`](Self::fits), [`splits`](Self::splits) and [`most_splits`](Self::most_splits) say
+    /// is true of it too.
+    ///
+    /// Before every merge it looks for the cheapest block again. If that takes too long, ask
+    /// `cheapest` once and then `plan_at`.
+    pub fn plan_cheapest(&mut self, order: u32) -> Result<Step, TakeError> {
+        // SAFETY: as in `plan`.
+        unsafe { linked::cada_tree_plan_cheapest(self.memory.as_mut_ptr(), order.into()) };
+        self.refused()?;
+        Ok(self.planned())
     }
 
     /// The next step towards taking exactly this block. It changes nothing.
@@ -465,6 +514,49 @@ impl<'a, T> BlockTree<'a, T> {
         match answer.checked_sub(REFUSED) {
             None => Ok(answer),
             Some(status) => Err(Self::outcome(status).err().unwrap_or(TakeError::Exhausted)),
+        }
+    }
+
+    /// A number of splits that is enough to take all these blocks, whether or not merges must
+    /// come first. `wanted[order]` is how many of that order. It takes nothing, changes nothing
+    /// and is never refused.
+    ///
+    /// Taking the blocks one after the other in any order, with [`plan`](Self::plan) or
+    /// [`plan_cheapest`](Self::plan_cheapest), makes no more splits than this, as long as nothing
+    /// else is taken or given back. After each block, what is left of the number is enough for
+    /// the blocks that are left. That stays true when the kernel refuses a step, if the block it
+    /// was for is asked for again.
+    ///
+    /// It is the number of [`splits`](Self::splits) where that gives one. Otherwise it is the
+    /// smaller of two: how many more blocks can be divided, and the orders from each wanted
+    /// block up to the largest free block, added up.
+    ///
+    /// It takes as long as `splits`. Where that gives no number it also passes over every
+    /// divided block, as [`divided`](Self::divided) does.
+    #[must_use]
+    pub fn most_splits(&self, wanted: &[u64; 64]) -> u64 {
+        // SAFETY: as in `fits`.
+        unsafe { linked::cada_tree_most_splits(self.memory.as_ptr(), wanted.as_ptr()) }
+    }
+
+    /// The number of this block, for a table with a place for each block. `None` if no tree over
+    /// these roots has such a block: it is not aligned to its size, smaller than the smallest
+    /// block, or not inside a root.
+    ///
+    /// Two blocks never have the same number, and all numbers are below
+    /// [`numbers`](Self::numbers). The number depends on the roots and the smallest order alone,
+    /// so it does not matter whether the block is there now, and it stays as it is while the
+    /// tree changes. The lower half of a block has the number just before the upper half's.
+    #[must_use]
+    pub fn number(&self, block: Extent) -> Option<usize> {
+        // SAFETY: as in `divided`.
+        let number = unsafe {
+            linked::cada_tree_number(self.memory.as_ptr(), block.offset, block.order.into())
+        };
+        if number == NO_NUMBER {
+            None
+        } else {
+            usize::try_from(number).ok()
         }
     }
 
@@ -611,6 +703,53 @@ impl<'a, T> BlockTree<'a, T> {
         }
         for (i, leaf) in leaves.iter().enumerate().filter(|(_, leaf)| leaf.is_held()) {
             give(i, Block::new(leaf.extent()));
+        }
+        Ok(tree)
+    }
+
+    /// Makes a tree again from the list of all its blocks, divided ones too, in any order. It
+    /// finds out for itself which are divided. For a divided block it does not matter whether
+    /// the list says that it is held.
+    ///
+    /// It accepts a list exactly when some tree over the roots has these blocks, each of them
+    /// once. So it refuses a list that lacks a divided block, which
+    /// [`from_blocks`](Self::from_blocks) could not notice. The blocks of any tree give that tree
+    /// back.
+    ///
+    /// It passes each undivided block that is held to `give` with its position in the list. If
+    /// the list is refused, `give` was not called. It believes the list, as `from_blocks` does.
+    ///
+    /// The tree needs [`words`](Self::words) of memory and nothing for the list. This reads the
+    /// list once for each order from the smallest block to the largest root, and makes at most
+    /// six steps for a block.
+    pub fn from_all_blocks(
+        memory: &'a mut [u64],
+        min_order: u32,
+        roots: &[Extent],
+        blocks: &[Leaf],
+        mut give: impl FnMut(usize, Block<T>),
+    ) -> Result<Self, RebuildError> {
+        let mut tree = Self::start(memory, min_order, roots).map_err(RebuildError::Start)?;
+        // SAFETY: as in `from_blocks`.
+        unsafe {
+            linked::cada_tree_rebuild_blocks(
+                blocks.len() as u64,
+                blocks.as_ptr().cast(),
+                tree.memory.as_mut_ptr(),
+            );
+        }
+        match tree.word(0) {
+            DONE => {}
+            GAP => return Err(RebuildError::Gap),
+            _ => return Err(RebuildError::Misfit),
+        }
+        for (i, block) in blocks.iter().enumerate().filter(|(_, b)| b.is_held()) {
+            let extent = block.extent();
+            // Only a live block can be given back, so a divided one is told from the others by
+            // that. Taking it again leaves the tree as it was.
+            if tree.step(RELEASE, extent) && tree.step(TAKE, extent) {
+                give(i, Block::new(extent));
+            }
         }
         Ok(tree)
     }
@@ -1124,5 +1263,187 @@ mod tests {
             Some(RebuildError::Start(StartError::Memory(25)))
         );
         assert_eq!(start(99, 4), Some(RebuildError::Start(StartError::Config)));
+    }
+
+    #[test]
+    fn asking_for_the_cheapest_step_again_leads_to_one_block() {
+        let mut memory = Vec::new();
+        let mut tree = started(&mut memory, 0, &[extent(0, 5), extent(32, 5)]);
+        assert_eq!(tree.plan_cheapest(6), Err(TakeError::Exhausted));
+        let mut blocks: Vec<_> = core::iter::from_fn(|| tree.take(0).ok()).collect();
+        assert_eq!(tree.plan_cheapest(0), Err(TakeError::Exhausted));
+        for block in blocks.drain(..) {
+            tree.release(block).unwrap();
+        }
+        // Leave two merges in the second root, and 31 in the first.
+        let (upper, ..) = taken_at(&mut tree, extent(32, 5));
+        tree.release(upper).unwrap();
+        for step in [extent(32, 5), extent(48, 4)] {
+            tree.commit(Step::Split(step)).unwrap();
+        }
+        assert_eq!(tree.plan(5), Ok(Step::Merge(extent(0, 1))));
+        for step in [
+            Step::Merge(extent(48, 4)),
+            Step::Merge(extent(32, 5)),
+            Step::Take(extent(32, 5)),
+        ] {
+            assert_eq!(tree.plan_cheapest(5), Ok(step));
+            tree.commit(step).unwrap();
+        }
+        let mut tree = started(&mut memory, 2, &[extent(0, 5)]);
+        assert_eq!(tree.plan_cheapest(1), Err(TakeError::Order));
+        assert_eq!(tree.plan_cheapest(3), tree.plan(3));
+    }
+
+    #[test]
+    fn a_number_of_splits_is_enough_where_merges_come_first() {
+        let count = |orders: &[u32]| {
+            let mut counts = [0; 64];
+            for &order in orders {
+                counts[order as usize] += 1;
+            }
+            counts
+        };
+        // 1 GiB in 2 MiB blocks, all free, in quarters.
+        let mut memory = Vec::new();
+        let mut tree = started(&mut memory, 21, &[extent(0, 30)]);
+        for block in [extent(0, 30), extent(0, 29), extent(1 << 29, 29)] {
+            tree.commit(Step::Split(block)).unwrap();
+        }
+        assert_eq!(tree.splits(&count(&[29])), Err(TakeError::Exhausted));
+        assert_eq!(tree.most_divided() - tree.divided(), 508);
+        assert_eq!(tree.most_splits(&count(&[29])), 0);
+        assert_eq!(tree.most_splits(&count(&[29, 27])), 1);
+        assert_eq!(tree.most_splits(&count(&[29, 27, 21])), 8);
+        // Where splits alone are enough it is their number.
+        assert_eq!(tree.most_splits(&count(&[21])), 7);
+        assert_eq!(tree.splits(&count(&[21])), Ok(7));
+        // No number of demands is too large, and what can be divided is the limit.
+        assert_eq!(tree.most_splits(&[u64::MAX; 64]), 508);
+        // It is enough, whichever step is asked for.
+        let orders = [29, 27, 21];
+        for cheapest in [false, true] {
+            let (enough, mut splits) = (tree.most_splits(&count(&orders)), 0);
+            let mut blocks = Vec::new();
+            for order in orders {
+                loop {
+                    let step = if cheapest {
+                        tree.plan_cheapest(order)
+                    } else {
+                        tree.plan(order)
+                    }
+                    .unwrap();
+                    splits += u64::from(matches!(step, Step::Split(_)));
+                    if let Some(block) = tree.commit(step).unwrap() {
+                        blocks.push(block);
+                        break;
+                    }
+                }
+            }
+            assert!(splits <= enough, "{splits} {enough}");
+            for block in blocks {
+                tree.release(block).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn every_block_has_a_place_of_its_own_in_a_table() {
+        const ROOTS: [Extent; 3] = [extent(0, 2), extent(5, 0), extent(8, 3)];
+        const NUMBERS: usize = BlockTree::<()>::numbers(0, &ROOTS).unwrap();
+        let mut memory = Vec::new();
+        let tree = started(&mut memory, 0, &ROOTS);
+        assert_eq!(NUMBERS as u64, 2 * tree.most_divided() + 3);
+        let mut seen = [false; NUMBERS];
+        for order in 0..=4 {
+            for offset in 0..32 {
+                let b = extent(offset, order);
+                let fits = offset % (1 << order) == 0
+                    && ROOTS.iter().any(|r| {
+                        r.offset <= offset && offset + (1 << order) <= r.offset + (1 << r.order)
+                    });
+                assert_eq!(tree.number(b).is_some(), fits, "{b:?}");
+                if let Some(number) = tree.number(b) {
+                    assert!(!core::mem::replace(&mut seen[number], true));
+                    if order > 0 {
+                        let half = |offset| tree.number(extent(offset, order - 1)).unwrap();
+                        assert_eq!(half(offset + (1 << (order - 1))), half(offset) + 1);
+                    }
+                }
+            }
+        }
+        assert_eq!(seen, [true; NUMBERS]);
+        for wrong in [
+            extent(u64::MAX, 0),
+            extent(0, 63),
+            extent(0, 64),
+            extent(8, u32::MAX),
+        ] {
+            assert_eq!(tree.number(wrong), None);
+        }
+        assert_eq!(BlockTree::<()>::numbers(12, &[]), Some(0));
+        assert_eq!(BlockTree::<()>::numbers(13, &[extent(0, 12)]), None);
+    }
+
+    /// The tree from a list of all its blocks, and which of them were given back.
+    fn from_all(memory: &mut Vec<u64>, list: &[Leaf]) -> Result<Vec<Extent>, RebuildError> {
+        memory.clear();
+        memory.resize(BlockTree::<()>::words(0, &TWO).unwrap(), 0xdead_beef);
+        let mut given = Vec::new();
+        BlockTree::<()>::from_all_blocks(memory, 0, &TWO, list, |i, block| {
+            assert_eq!(list[i], Leaf::held(block.extent()));
+            given.push(block.extent());
+        })?;
+        Ok(given)
+    }
+
+    const TWO: [Extent; 2] = [extent(0, 3), extent(8, 1)];
+
+    #[test]
+    fn a_tree_is_made_again_from_all_its_blocks() {
+        let mut memory = Vec::new();
+        let mut tree = started(&mut memory, 0, &TWO);
+        assert_eq!(tree.take(0).unwrap().extent(), extent(8, 0));
+        assert_eq!(tree.take(1).unwrap().extent(), extent(0, 1));
+        let was = memory[4..].to_vec();
+        let mut list = std::vec![
+            Leaf::held(extent(8, 0)),
+            Leaf::held(extent(0, 3)), // divided
+            Leaf::free(extent(9, 0)),
+            Leaf::free(extent(4, 2)),
+            Leaf::free(extent(0, 2)), // divided
+            Leaf::free(extent(2, 1)),
+            Leaf::held(extent(0, 1)),
+            Leaf::held(extent(8, 1)), // divided
+        ];
+        for turn in 0..list.len() {
+            list.rotate_left(turn);
+            let mut given = from_all(&mut memory, &list).unwrap();
+            given.sort_by_key(|b| b.offset);
+            assert_eq!(given, [extent(0, 1), extent(8, 0)]);
+            assert_eq!(memory[4..], was);
+        }
+        // A block that is lost, listed twice or strange is noticed, divided or not.
+        for i in 0..list.len() {
+            let mut wrong = list.clone();
+            let lost = wrong.remove(i);
+            assert!(from_all(&mut memory, &wrong).is_err(), "{lost:?}");
+            wrong.extend([lost, lost]);
+            assert_eq!(from_all(&mut memory, &wrong), Err(RebuildError::Misfit));
+            for strange in [
+                extent(16, 0),
+                extent(1, 1),
+                extent(0, 4),
+                extent(0, u32::MAX),
+            ] {
+                wrong = list.clone();
+                wrong[i] = Leaf::free(strange);
+                assert_eq!(from_all(&mut memory, &wrong), Err(RebuildError::Misfit));
+            }
+        }
+        assert_eq!(from_all(&mut memory, &[]), Err(RebuildError::Gap));
+        let roots = TWO.map(Leaf::free);
+        assert_eq!(from_all(&mut memory, &roots), Ok(Vec::new()));
+        assert_eq!(from_all(&mut memory, &roots[..1]), Err(RebuildError::Gap));
     }
 }
