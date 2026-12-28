@@ -76,6 +76,11 @@ without Lean's runtime. The cores here do the same, and keep state as well:
 - Two gates enforce this. `crates/build/core.rs` links each core by itself and
   fails on any undefined symbol or any data. `lean/CadaAudit/Compiled.lean` reads the
   form Lean turns into C, and refuses four planted functions on every run.
+- The audit also holds the C text of the load, the store and the trailing-zero count to a
+  copy of it, and refuses `implemented_by`. The build of `cada-image` for the target checks
+  that the load and the store are one instruction each. lean-sha256's way to need no trusted
+  load or store, one pure function for each word of the result, fits only
+  `cada_pool_words`, which has neither: every other call works on the caller's memory.
 - An exported function owns its arguments, so one that only reads them would have to
   release them. `cada_tree_fits` reads two memories and changes neither. It has no
   `@[export]`, so Lean lets it borrow both. `cada_tree_splits`, `cada_tree_divided` and

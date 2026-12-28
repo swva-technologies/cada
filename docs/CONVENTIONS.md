@@ -54,6 +54,7 @@ See
   `// SAFETY:` comment.
 - A core reaches memory only through `Mem.get` and `Mem.set`, which take a proof that
   the index is in bounds. It uses nothing of Lean's runtime.
+- `implemented_by` is not used: it runs other code than the proofs are about.
 - Whatever a core takes from outside the model, such as the processor's count of
   trailing zeros, it checks before using.
 - Failure is an explicit `Result`. Nothing panics on caller input.

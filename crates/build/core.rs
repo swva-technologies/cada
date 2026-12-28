@@ -19,6 +19,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "c.rs"]
+mod c;
+
+use c::run;
+
 /// A core to link.
 pub(crate) struct Core {
     /// What the symbols its `@[export]`s name start with, without the last `_`.
@@ -143,21 +148,7 @@ impl Core {
         let path = out.join(module.replace('.', "_")).with_extension("c");
         fs::write(&path, source)?;
         let object = path.with_extension("o");
-        run(Command::new(toolchain.join("bin/clang"))
-            .args(target_flags(target)?)
-            .args(["-std=c11", "-O2", "-ffreestanding", "-nostdinc"])
-            .args(["-ffunction-sections", "-Wall", "-Werror"])
-            // Lean emits labels and temporaries it does not always use.
-            .args(["-Wno-unused-label", "-Wno-unused-variable"])
-            .args(["-Wno-unused-value", "-Wno-unused-but-set-variable"])
-            .arg("-isystem")
-            .arg(toolchain.join("include/clang"))
-            .arg("-isystem")
-            .arg(toolchain.join("include"))
-            .arg("-c")
-            .arg(&path)
-            .arg("-o")
-            .arg(&object))?;
+        c::compile(toolchain, target, &path, &object)?;
         Ok(object)
     }
 
@@ -201,36 +192,5 @@ impl Core {
         text.push_str("}\n");
         fs::write(out.join("calls.rs"), text)?;
         Ok(())
-    }
-}
-
-/// The compiler flags that match a Rust target's code generation.
-fn target_flags(target: &str) -> Result<&'static [&'static str], String> {
-    match target {
-        "aarch64-unknown-none-softfloat" => Ok(&[
-            "--target=aarch64-unknown-none",
-            "-mgeneral-regs-only",
-            "-mstrict-align",
-        ]),
-        "aarch64-unknown-linux-gnu" => Ok(&["--target=aarch64-unknown-linux-gnu", "-fPIC"]),
-        "x86_64-unknown-linux-gnu" => Ok(&["--target=x86_64-unknown-linux-gnu", "-fPIC"]),
-        other => Err(format!("no compiler flags are recorded for {other}")),
-    }
-}
-
-/// Runs a tool and returns its output, or what it said when it failed.
-fn run(command: &mut Command) -> Result<String, String> {
-    let program = command.get_program().to_string_lossy().into_owned();
-    let done = command
-        .output()
-        .map_err(|e| format!("{program}: {e} (`cargo xtask setup` installs the Lean toolchain)"))?;
-    let stdout = String::from_utf8_lossy(&done.stdout).into_owned();
-    if done.status.success() {
-        Ok(stdout)
-    } else {
-        Err(format!(
-            "{program} failed:\n{stdout}{}",
-            String::from_utf8_lossy(&done.stderr)
-        ))
     }
 }
